@@ -513,7 +513,10 @@ fn register_panel(
         )?,
         Panel::Calendar => declaration.mount(
             runtime,
-            move |_, _, _, cx| Ok(cx.new(|cx| CalendarView::new(captured.clone(), display, cx))),
+            move |_, weak, _, cx| {
+                let runtime = weak.upgrade().ok_or_else(stopped)?;
+                CalendarView::mount(captured.clone(), display, &runtime, cx)
+            },
             cx,
         )?,
         Panel::Power => declaration.mount(

@@ -1,14 +1,20 @@
 use std::rc::Rc;
 
+use bkss_core::{RuntimeHandle, ShellError};
+use bkss_integration::ClockState;
 use bkss_ui::effects::{GlassState, MountedGlass};
 use chrono::{Datelike, Local, NaiveDate};
-use gpui::{Context, DisplayId, IntoElement, Render, Window, div, prelude::*, px, rgb, rgba};
+use gpui::{
+    App, AppContext, Context, DisplayId, Div, Entity, IntoElement, Render, Window, div, prelude::*,
+    px, rgb, rgba,
+};
 
 use crate::calendar_model::{current_month, month_grid, shift_month};
 
 use super::{
     desktop::{Desktop, Panel, PanelLifetime},
     icons::{self, Icon},
+    live::Live,
     shared::{button, muted, row},
     theme::{self, DATA_FONT},
 };
@@ -17,22 +23,30 @@ pub struct CalendarView {
     desktop: Rc<Desktop>,
     display: DisplayId,
     glass: MountedGlass,
+    clock: Live<ClockState>,
     month: NaiveDate,
     selected: NaiveDate,
     _lifetime: PanelLifetime,
 }
 
 impl CalendarView {
-    pub fn new(desktop: Rc<Desktop>, display: DisplayId, cx: &mut Context<Self>) -> Self {
+    pub fn mount(
+        desktop: Rc<Desktop>,
+        display: DisplayId,
+        runtime: &RuntimeHandle,
+        cx: &mut App,
+    ) -> Result<Entity<Self>, ShellError> {
+        let clock = runtime.mount(&desktop.services.clock, cx)?;
         let today = Local::now().date_naive();
-        Self {
+        Ok(cx.new(|cx| Self {
             display,
             glass: MountedGlass::new(desktop.calendar_style.clone(), cx),
+            clock: Live::new(clock, cx),
             month: current_month(),
             selected: today,
             _lifetime: desktop.lifetime(Panel::Calendar, display),
             desktop,
-        }
+        }))
     }
 
     fn select(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
@@ -52,6 +66,11 @@ impl Render for CalendarView {
         let today = entity.clone();
         let close = self.desktop.clone();
         let display = self.display;
+        let time = self
+            .clock
+            .get(cx)
+            .map(|clock| clock.time)
+            .unwrap_or_else(|| "--:--:--".into());
         let now = Local::now().date_naive();
         let mut weeks = div().flex().flex_col().gap_1();
         for (week_index, week) in month_grid(self.month, now).into_iter().enumerate() {
@@ -116,6 +135,9 @@ impl Render for CalendarView {
                     .flex()
                     .flex_col()
                     .gap_2()
+                    .child(calendar_header(time, move |_, cx| {
+                        close.close(Panel::Calendar, display, cx);
+                    }))
                     .child(
                         row()
                             .justify_between()
@@ -147,19 +169,75 @@ impl Render for CalendarView {
                                             })
                                         })
                                         .child(icons::icon(Icon::Right)),
-                                    )
-                                    .child(
-                                        button(
-                                            "close-calendar",
-                                            "カレンダーを閉じる",
-                                            move |_, cx| close.close(Panel::Calendar, display, cx),
-                                        )
-                                        .child(icons::icon(Icon::Close)),
                                     ),
                             ),
                     )
                     .child(row().gap_1().children(weekdays))
                     .child(weeks),
             )
+    }
+}
+
+fn calendar_header(time: String, close: impl Fn(&mut Window, &mut App) + 'static) -> Div {
+    row()
+        .relative()
+        .justify_center()
+        .pb_2()
+        .border_b_1()
+        .border_color(rgba(0x585b70e6))
+        .child(
+            div()
+                .id("current-time")
+                .role(gpui::Role::Label)
+                .aria_label(format!("現在時刻 {time}"))
+                .font_family(DATA_FONT)
+                .text_center()
+                .text_color(rgb(theme::PRIMARY))
+                .text_size(px(28.))
+                .line_height(px(36.))
+                .child(time),
+        )
+        .child(
+            button("close-calendar", "カレンダーを閉じる", close)
+                .absolute()
+                .right_0()
+                .child(icons::icon(Icon::Close)),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use gpui::{Bounds, Pixels, TestAppContext, size};
+
+    #[gpui::test]
+    fn calendar_header_centers_time_independently_of_close_button(cx: &mut TestAppContext) {
+        struct Probe(Rc<Cell<Option<[Bounds<Pixels>; 2]>>>);
+
+        impl Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let bounds = self.0.clone();
+                let header = calendar_header("12:34:56".into(), |_, _| {});
+                div().child(header.on_children_prepainted(move |children, _, _| {
+                    bounds.set(Some(children.try_into().unwrap()));
+                }))
+            }
+        }
+
+        for width in [px(304.), px(216.)] {
+            let bounds = Rc::new(Cell::new(None));
+            cx.open_window(size(width, px(80.)), |_, _| Probe(bounds.clone()));
+            cx.run_until_parked();
+
+            let [time, close] = bounds.get().unwrap();
+            assert!((time.center().x - width / 2.).abs() <= px(1.));
+            assert!((time.center().y - close.center().y).abs() <= px(1.));
+            assert_eq!(close.right(), width);
+            assert!(time.right() < close.left());
+            assert_eq!(close.size.width, px(32.));
+            assert!(close.size.height >= px(28.));
+        }
     }
 }

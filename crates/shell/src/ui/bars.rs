@@ -379,6 +379,32 @@ fn weather_icon(condition: WeatherCondition) -> Icon {
     }
 }
 
+fn calendar_button(
+    date: String,
+    time: String,
+    open: bool,
+    toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    bar_control(button("calendar", "カレンダー", toggle))
+        .aria_expanded(open)
+        .px_1()
+        .gap_1()
+        .rounded_md()
+        .when(open, |view| view.bg(rgba(0xcba6f72e)))
+        .child(
+            row()
+                .child(Icon::Calendar.render(theme::PRIMARY, 18.))
+                .child(div().text_size(px(16.)).child(date)),
+        )
+        .child(div().w(px(1.)).flex_shrink_0())
+        .child(
+            row()
+                .gap_1()
+                .child(Icon::Clock.render(theme::PRIMARY, 18.))
+                .child(div().text_size(px(16.)).child(time)),
+        )
+}
+
 fn weather_text(weather: &WeatherState) -> String {
     match weather.status {
         WeatherStatus::Loading => "…".into(),
@@ -498,6 +524,9 @@ impl Render for BottomBar {
             .and_then(|clock| chrono::NaiveDate::parse_from_str(&clock.date, "%Y-%m-%d").ok())
             .map(|date| date.format("%Y/%m/%d %a").to_string())
             .unwrap_or_else(|| "----/--/-- ---".into());
+        let time = clock
+            .map(|clock| clock.time)
+            .unwrap_or_else(|| "--:--:--".into());
         let calendar_open = self.desktop.is_open(Panel::Calendar, display);
         let notifications_open = self.desktop.is_open(Panel::Notifications, display);
         let mut start = row()
@@ -594,32 +623,9 @@ impl Render for BottomBar {
                 )
             })
             .child(divider())
-            .child(
-                row()
-                    .gap_1()
-                    .child(
-                        bar_control(button("calendar", "カレンダー", move |_, cx| {
-                            calendar.toggle(Panel::Calendar, display, cx)
-                        }))
-                        .px_1()
-                        .rounded_md()
-                        .when(calendar_open, |view| view.bg(rgba(0xcba6f72e)))
-                        .child(Icon::Calendar.render(theme::PRIMARY, 18.))
-                        .child(div().text_size(px(16.)).child(date)),
-                    )
-                    .child(
-                        row()
-                            .gap_1()
-                            .child(Icon::Clock.render(theme::PRIMARY, 18.))
-                            .child(
-                                div().text_size(px(16.)).child(
-                                    clock
-                                        .map(|clock| clock.time)
-                                        .unwrap_or_else(|| "--:--:--".into()),
-                                ),
-                            ),
-                    ),
-            )
+            .child(calendar_button(date, time, calendar_open, move |_, cx| {
+                calendar.toggle(Panel::Calendar, display, cx)
+            }))
             .when_some(weather, |view, weather| {
                 view.child(weather_indicator(weather))
             })
@@ -691,9 +697,12 @@ impl Render for BottomBar {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
     use crate::sources::{Gpu, GpuMetrics, GpuSupport};
     use bkss_integration::SpecialWorkspace;
+    use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, point, size};
 
     fn workspace(address: &str, id: Option<i64>, name: &str) -> Workspace {
         Workspace {
@@ -727,6 +736,48 @@ mod tests {
         assert_eq!(style.size.height, height);
         assert_eq!(style.min_size.height, height);
         assert_eq!(style.max_size.height, height);
+    }
+
+    #[gpui::test]
+    fn calendar_toggle_covers_the_entire_date_and_clock_row(cx: &mut TestAppContext) {
+        struct Probe {
+            bounds: Rc<Cell<Bounds<Pixels>>>,
+            activations: Rc<Cell<usize>>,
+        }
+
+        impl Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let bounds = self.bounds.clone();
+                let activations = self.activations.clone();
+                row()
+                    .font_family(FONT)
+                    .child(calendar_button(
+                        "2026/11/26 Thu".into(),
+                        "12:34:56".into(),
+                        false,
+                        move |_, _| activations.set(activations.get() + 1),
+                    ))
+                    .on_children_prepainted(move |children, _, _| bounds.set(children[0]))
+            }
+        }
+
+        let bounds = Rc::new(Cell::new(Bounds::default()));
+        let activations = Rc::new(Cell::new(0));
+        let window = cx.open_window(size(px(400.), px(40.)), |_, _| Probe {
+            bounds: bounds.clone(),
+            activations: activations.clone(),
+        });
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        let bounds = bounds.get();
+        assert!(bounds.size.width > px(100.));
+        let mut x = bounds.left() + px(0.5);
+        while x < bounds.right() {
+            let before = activations.get();
+            visual.simulate_click(point(x, bounds.center().y), Modifiers::default());
+            assert_eq!(activations.get(), before + 1, "missed at {x:?}");
+            x += px(1.);
+        }
     }
 
     #[test]
