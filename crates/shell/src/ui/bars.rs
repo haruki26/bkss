@@ -21,9 +21,10 @@ use super::{
     shared::{button, divider, label, row},
     theme::{self, ACCENT, DATA_FONT, FONT, MUTED, TEXT},
     tray::tray_image,
+    weather::weather_icon,
     workspace_strip::WorkspaceStrip,
 };
-use crate::sources::{GpuState, WeatherCondition, WeatherState, WeatherStatus};
+use crate::sources::{GpuState, WeatherState, WeatherStatus};
 
 const BAR_VERTICAL_PADDING: f32 = 4.;
 const BAR_CONTROL_HEIGHT: f32 = theme::BAR_HEIGHT - 2. * BAR_VERTICAL_PADDING;
@@ -363,22 +364,6 @@ fn battery_glyph(percentage: f64, charging: bool) -> Icon {
     }
 }
 
-fn weather_icon(condition: WeatherCondition) -> Icon {
-    match condition {
-        WeatherCondition::ClearDay => Icon::WeatherClearDay,
-        WeatherCondition::ClearNight => Icon::WeatherClearNight,
-        WeatherCondition::CloudyDay => Icon::WeatherCloudyDay,
-        WeatherCondition::CloudyNight => Icon::WeatherCloudyNight,
-        WeatherCondition::ShowerRain => Icon::WeatherShowerRain,
-        WeatherCondition::RainDay => Icon::WeatherRainDay,
-        WeatherCondition::RainNight => Icon::WeatherRainNight,
-        WeatherCondition::Thunder => Icon::WeatherThunder,
-        WeatherCondition::Snow => Icon::WeatherSnow,
-        WeatherCondition::Fog => Icon::WeatherFog,
-        WeatherCondition::Unknown => Icon::WeatherUnknown,
-    }
-}
-
 fn calendar_button(
     date: String,
     time: String,
@@ -414,13 +399,20 @@ fn weather_text(weather: &WeatherState) -> String {
     }
 }
 
-fn weather_indicator(weather: WeatherState) -> gpui::Div {
-    row()
-        .h(px(BAR_CONTROL_HEIGHT))
+fn weather_button(
+    weather: &WeatherState,
+    open: bool,
+    toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    bar_control(button("weather", "天気の詳細", toggle))
+        .aria_expanded(open)
+        .px_1()
         .gap_1()
+        .rounded_md()
+        .when(open, |view| view.bg(rgba(0xcba6f72e)))
         .child(weather_icon(weather.condition).render(theme::PRIMARY, 18.))
         .child(
-            label(weather_text(&weather))
+            label(weather_text(weather))
                 .text_size(px(16.))
                 .text_color(rgb(if weather.status == WeatherStatus::Error {
                     theme::DANGER
@@ -511,9 +503,10 @@ impl Render for BottomBar {
         let display = self.display;
         let lock = self.desktop.clone();
         let calendar = self.desktop.clone();
+        let weather_panel = self.desktop.clone();
         let notifications = self.desktop.clone();
         let clock = self.clock.get(cx);
-        let weather = self.weather.get(cx);
+        let weather = self.weather.get(cx).unwrap_or_default();
         let count = self.feed.read(cx).notifications(cx).len();
         let battery = self
             .battery
@@ -528,6 +521,7 @@ impl Render for BottomBar {
             .map(|clock| clock.time)
             .unwrap_or_else(|| "--:--:--".into());
         let calendar_open = self.desktop.is_open(Panel::Calendar, display);
+        let weather_open = self.desktop.is_open(Panel::Weather, display);
         let notifications_open = self.desktop.is_open(Panel::Notifications, display);
         let mut start = row()
             .gap_1()
@@ -626,9 +620,9 @@ impl Render for BottomBar {
             .child(calendar_button(date, time, calendar_open, move |_, cx| {
                 calendar.toggle(Panel::Calendar, display, cx)
             }))
-            .when_some(weather, |view, weather| {
-                view.child(weather_indicator(weather))
-            })
+            .child(weather_button(&weather, weather_open, move |_, cx| {
+                weather_panel.toggle(Panel::Weather, display, cx);
+            }))
             .child(divider())
             .child(
                 bar_control(button(
@@ -700,7 +694,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::sources::{Gpu, GpuMetrics, GpuSupport};
+    use crate::sources::{Gpu, GpuMetrics, GpuSupport, WeatherCondition};
     use bkss_integration::SpecialWorkspace;
     use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, point, size};
 
@@ -781,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn relocated_weather_preserves_ready_loading_missing_and_error_states() {
+    fn weather_button_preserves_ready_loading_missing_and_error_states() {
         for (status, expected) in [
             (WeatherStatus::Ready, "14°C"),
             (WeatherStatus::Loading, "…"),
@@ -792,10 +786,11 @@ mod tests {
                 condition: WeatherCondition::CloudyDay,
                 temperature: "14°C".into(),
                 status,
+                ..WeatherState::default()
             };
             assert_eq!(weather_text(&weather), expected);
-            let mut indicator = weather_indicator(weather);
-            assert_eq!(indicator.style().size.height, Some(px(32.).into()));
+            let mut button = weather_button(&weather, false, |_, _| {});
+            assert_eq!(button.style().size.height, Some(px(32.).into()));
         }
     }
 
@@ -851,17 +846,6 @@ mod tests {
         assert_eq!(battery_glyph(50., false), Icon::BatteryMedium);
         assert_eq!(battery_glyph(25., false), Icon::BatteryLow);
         assert_eq!(battery_glyph(24., false), Icon::BatteryVeryLow);
-    }
-
-    #[test]
-    fn weather_icons_keep_day_and_night_conditions_distinct() {
-        for (day, night) in [
-            (WeatherCondition::ClearDay, WeatherCondition::ClearNight),
-            (WeatherCondition::CloudyDay, WeatherCondition::CloudyNight),
-            (WeatherCondition::RainDay, WeatherCondition::RainNight),
-        ] {
-            assert_ne!(weather_icon(day), weather_icon(night));
-        }
     }
 
     #[test]

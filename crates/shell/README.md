@@ -121,7 +121,16 @@ API キーはこの項目か環境変数 `OPENWEATHERMAP_API_KEY` に設定す�
 
 設定はリポジトリの外に置き、ファイルは所有者だけが読み書きできる権限にする。誤配置対策として workspace root と `crates/shell` 直下の `settings.json` は Git の除外対象としている。AGS の設定は読み込まない。認証情報をソースや追跡対象ファイルへ記入しない。
 
-位置情報は GeoClue を使用し、取得できない場合は `ipwho.is` に問い合わせる。天気は OpenWeatherMap から取得する。利用には外部サービスへの通信が発生する。
+位置情報は GeoClue を使用し、取得できない場合は `ipwho.is` に問い合わせる。天気と地点名は主に OpenWeatherMap から取得する。地点名に都道府県名が含まれない場合は、取得できた市名だけを表示する。
+
+天気パネルを BKSS の右方向のスライドだけで表示するには、次のルールで Hyprland 側のレイヤーアニメーションを無効にし、`hyprctl reload` を実行する。BKSS は設定を変更しない。
+
+```lua
+hl.layer_rule({
+    match = { namespace = "^bkss-weather$" },
+    no_anim = true,
+})
+```
 
 ## 確認
 

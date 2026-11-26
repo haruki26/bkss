@@ -30,6 +30,7 @@ use super::{
     power::PowerView,
     theme,
     tray::TrayView,
+    weather::{WEATHER_WIDTH, WeatherView},
 };
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
@@ -37,8 +38,20 @@ pub enum Panel {
     Notifications,
     Banners,
     Calendar,
+    Weather,
     Power,
     Tray,
+}
+
+impl Panel {
+    const ALL: [Self; 6] = [
+        Self::Notifications,
+        Self::Banners,
+        Self::Calendar,
+        Self::Weather,
+        Self::Power,
+        Self::Tray,
+    ];
 }
 
 pub struct Desktop {
@@ -128,13 +141,8 @@ impl Desktop {
 
     pub fn show(self: &Rc<Self>, panel: Panel, display: DisplayId, cx: &mut App) {
         if panel != Panel::Banners {
-            for other in [
-                Panel::Notifications,
-                Panel::Calendar,
-                Panel::Power,
-                Panel::Tray,
-            ] {
-                if other != panel {
+            for other in Panel::ALL {
+                if other != panel && other != Panel::Banners {
                     self.close(other, display, cx);
                 }
             }
@@ -177,6 +185,7 @@ impl Desktop {
         let desktop = self.clone();
         let width = match panel {
             Panel::Calendar => 320.,
+            Panel::Weather => WEATHER_WIDTH,
             Panel::Power => 420.,
             Panel::Tray => 300.,
             Panel::Notifications | Panel::Banners => theme::PANEL_WIDTH,
@@ -401,16 +410,10 @@ fn ready_power_outputs(
 }
 
 fn missing_panels(mut is_registered: impl FnMut(Panel) -> bool) -> Vec<Panel> {
-    [
-        Panel::Notifications,
-        Panel::Banners,
-        Panel::Calendar,
-        Panel::Power,
-        Panel::Tray,
-    ]
-    .into_iter()
-    .filter(|panel| !is_registered(*panel))
-    .collect()
+    Panel::ALL
+        .into_iter()
+        .filter(|panel| !is_registered(*panel))
+        .collect()
 }
 
 fn stopped() -> ShellError {
@@ -424,10 +427,12 @@ fn register_panel(
     runtime: &RuntimeHandle,
     cx: &mut App,
 ) -> Result<(), ShellError> {
+    const BOTTOM_PANEL_RIGHT_MARGIN: f32 = 12.;
+
     let placement = match panel {
-        Panel::Calendar => Placement::Anchor {
+        Panel::Calendar | Panel::Weather => Placement::Anchor {
             edges: Anchor::BOTTOM | Anchor::RIGHT,
-            offset: point(px(-12.), px(-12.)),
+            offset: point(px(-BOTTOM_PANEL_RIGHT_MARGIN), px(-12.)),
         },
         Panel::Power => Placement::Center,
         _ => Placement::Anchor {
@@ -439,6 +444,7 @@ fn register_panel(
         Panel::Notifications => "bkss-notifications",
         Panel::Banners => "bkss-banners",
         Panel::Calendar => "bkss-calendar",
+        Panel::Weather => "bkss-weather",
         Panel::Power => "bkss-power",
         Panel::Tray => "bkss-tray",
     };
@@ -478,6 +484,11 @@ fn register_panel(
         Panel::Calendar => declaration
             .enter_transition(Transition::slide_left().duration(Duration::from_millis(260)))
             .exit_transition(Transition::slide_left().duration(Duration::from_millis(220))),
+        Panel::Weather => declaration.transition(
+            Transition::slide_left()
+                .distance(WEATHER_WIDTH + BOTTOM_PANEL_RIGHT_MARGIN)
+                .duration(Duration::from_millis(220)),
+        ),
         // Each banner owns its own motion; the surface must not animate the stack.
         Panel::Banners => declaration,
         Panel::Power => declaration.transition(
@@ -519,6 +530,14 @@ fn register_panel(
             },
             cx,
         )?,
+        Panel::Weather => declaration.mount(
+            runtime,
+            move |instance, weak, _, cx| {
+                let runtime = weak.upgrade().ok_or_else(stopped)?;
+                WeatherView::mount(captured.clone(), instance.display_id(), &runtime, cx)
+            },
+            cx,
+        )?,
         Panel::Power => declaration.mount(
             runtime,
             move |_, _, _, cx| Ok(cx.new(|cx| PowerView::new(captured.clone(), display, cx))),
@@ -555,19 +574,20 @@ mod tests {
         );
         let first_ready = DisplayId::new(7);
         let pending = missing_panels(|panel| registered.contains(&(first_ready, panel)));
-        assert_eq!(pending.len(), 5);
+        assert_eq!(pending.len(), 6);
         assert!(pending.contains(&Panel::Power));
+        assert!(pending.contains(&Panel::Weather));
 
         registered.insert((first_ready, Panel::Notifications));
         assert!(ready_power_outputs(registered.iter().copied()).is_err());
         assert_eq!(
             missing_panels(|panel| registered.contains(&(first_ready, panel))).len(),
-            4
+            5
         );
         for panel in pending {
             registered.insert((first_ready, panel));
         }
-        assert_eq!(registered.len(), 5);
+        assert_eq!(registered.len(), 6);
         assert_eq!(
             ready_power_outputs(registered.iter().copied()).unwrap(),
             [first_ready]
@@ -575,9 +595,8 @@ mod tests {
         assert!(missing_panels(|panel| registered.contains(&(first_ready, panel))).is_empty());
 
         let second_ready = DisplayId::new(8);
-        assert_eq!(
-            missing_panels(|panel| registered.contains(&(second_ready, panel))).len(),
-            5
-        );
+        let pending = missing_panels(|panel| registered.contains(&(second_ready, panel)));
+        assert_eq!(pending.len(), 6);
+        assert!(pending.contains(&Panel::Weather));
     }
 }

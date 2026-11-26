@@ -12,6 +12,7 @@ mod power;
 mod shared;
 mod theme;
 mod tray;
+mod weather;
 mod workspace_strip;
 
 pub use desktop::run;
