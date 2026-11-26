@@ -2,7 +2,7 @@ use crate::base::worker::{self, Cancellation};
 use crate::{Source, SourceDescriptor, SourcePublisher};
 use gpui::App;
 use std::{io, time::Duration};
-use sysinfo::{Disks, System};
+use sysinfo::System;
 
 use super::{
     cpu, memory,
@@ -57,23 +57,43 @@ async fn run(
     publisher: crate::ThreadPublisher<Usage, io::Error>,
     cancellation: Cancellation,
 ) -> Result<(), io::Error> {
-    let mut system = System::new();
-    let mut disks = Disks::new_with_refreshed_list();
     if cancellation.is_cancelled() {
         return Ok(());
     }
-    if kind == UsageKind::Cpu {
-        system.refresh_cpu_usage();
-        if !wait_or_cancel(CPU_INITIAL_INTERVAL, &cancellation).await {
-            return Ok(());
+
+    match kind {
+        UsageKind::Cpu | UsageKind::Memory => {
+            let mut system = System::new().map_err(io::Error::other)?;
+            if kind == UsageKind::Cpu {
+                system.refresh_cpu_usage();
+                if !wait_or_cancel(CPU_INITIAL_INTERVAL, &cancellation).await {
+                    return Ok(());
+                }
+            }
+            publish_samples(
+                || {
+                    Ok(if kind == UsageKind::Cpu {
+                        cpu::sample(&mut system)
+                    } else {
+                        memory::sample(&mut system)
+                    })
+                },
+                publisher,
+                cancellation,
+            )
+            .await
         }
+        UsageKind::Storage => publish_samples(storage::sample, publisher, cancellation).await,
     }
+}
+
+async fn publish_samples(
+    mut sample: impl FnMut() -> Result<Usage, io::Error>,
+    publisher: crate::ThreadPublisher<Usage, io::Error>,
+    cancellation: Cancellation,
+) -> Result<(), io::Error> {
     loop {
-        let usage = match kind {
-            UsageKind::Cpu => cpu::sample(&mut system),
-            UsageKind::Memory => memory::sample(&mut system),
-            UsageKind::Storage => storage::sample(&mut disks),
-        };
+        let usage = sample()?;
         if publisher.publish(usage).is_err()
             || !wait_or_cancel(SAMPLE_INTERVAL, &cancellation).await
         {
