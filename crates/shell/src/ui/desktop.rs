@@ -479,6 +479,7 @@ fn register_panel(
                     edges: Anchor::TOP | Anchor::LEFT,
                     offset: point(px(0.), px(0.)),
                 })
+                .enter_transition(Transition::slide_left().duration(Duration::from_millis(260)))
                 .exit_transition(Transition::slide_left().duration(Duration::from_millis(220)))
         }
         Panel::Calendar => declaration

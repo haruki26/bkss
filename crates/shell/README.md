@@ -80,7 +80,7 @@ hg.config({ layers = { enabled = true } })
 
 通常の window と subsurface は対象にしない。通知センターの背景には Hyprglass ではなく Hyprland 標準のブラーを使う。既存の Hyprglass のプリセット一覧に `bkss-notifications` を追加していた場合は取り除き、上記の除外ルールを入れる。
 
-Hyprland の `decoration.blur.enabled` を有効にし、次のレイヤールールを追加してから `hyprctl reload` を実行する。`ignore_alpha = 0.0` で背景が描かれた範囲だけをぼかし、`no_anim = true` で Hyprland 側のレイヤーアニメーションを無効にする。通知センターを閉じるアニメーションは BKSS が行う。BKSS は設定の変更や reload を自動では行わない。
+Hyprland の `decoration.blur.enabled` を有効にし、次のレイヤールールを追加してから `hyprctl reload` を実行する。`ignore_alpha = 0.0` で背景が描かれた範囲だけをぼかし、`no_anim = true` で Hyprland 側のレイヤーアニメーションを無効にする。通知センターは BKSS のアニメーションで右から現れ、閉じると右へ戻る。BKSS は設定の変更や reload を自動では行わない。
 
 ```lua
 hl.layer_rule({
