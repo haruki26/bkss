@@ -20,6 +20,14 @@ impl<A> Clone for Responder<A> {
 }
 
 impl<A> Responder<A> {
+    pub(crate) fn is_pending(&self) -> bool {
+        let mut state = self.shared.lock();
+        if Instant::now() >= self.shared.expires_at {
+            state.expire();
+        }
+        matches!(state.completion, Completion::Pending(_))
+    }
+
     /// Completes the request once, unless it was cancelled or has expired.
     pub fn respond(&self, answer: A) -> Result<(), RespondError> {
         let mut state = self.shared.lock();

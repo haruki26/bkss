@@ -49,6 +49,8 @@ tray は既存 watcher があればホストとして参加し、なければ置
 
 操作は取得済みの状態から利用します。例えば Wi-Fi の操作は `state.operations`、音声の操作は `state.control`、Bluetooth とバックライトの操作は状態自身が提供します。
 
+音声出力先は `state.control.set_default_sink(&sink.name)?.await?` で変更できます。指定するのは `state.sinks` に含まれる出力先の名前です。すでに再生中のストリームが移動するかは音声サーバー側の設定に従います。
+
 ```rust
 let operation = state.operations.enable()?;
 operation.await?;
@@ -95,6 +97,8 @@ runtime directory の検証と socket の bind は source worker が行い、成
 ## 認証
 
 Wi-Fi は `WifiState::next_auth_request().await` から要求を受け取り、要求の `responder` に `WifiCredentials` を渡します。入力値には move-only の `Secret<String>` を使用します。Bluetooth は状態の型付き Agent1 要求に応じ、PIN、passkey、確認・許可への応答を渡します。
+
+選択した接続の認証だけを処理する UI では、`next_identified_auth_request()` が返す接続オブジェクトパスを保存済みプロファイルのパスと照合します。新規接続は `connect_tagged()` を使い、先に返るプロファイル ID を認証要求の ID と照合します。同じ SSID でも異なる接続プロファイルがあるため、SSID や表示名だけで認証要求を照合しないでください。
 
 Wi-Fi の入力を中止する場合は `WifiAuthRequest::cancel()` を呼びます。未完了の要求を取り消し、同じ要求の responder clone も無効にします。回答済みの認証や開始済みの接続操作を取り消す機能ではありません。
 

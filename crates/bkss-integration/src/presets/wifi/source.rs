@@ -220,7 +220,9 @@ fn spawn_operation(
             async {
                 match command {
                     WifiCommand::Radio(enabled) => backend::set_radio(&connection, enabled).await,
-                    WifiCommand::Connect(path) => backend::connect_new(&connection, &path).await,
+                    WifiCommand::Connect(path, profile_id) => {
+                        backend::connect_new(&connection, &path, &profile_id).await
+                    }
                     WifiCommand::ConnectSaved(path) => {
                         backend::connect_saved(&connection, &path).await
                     }

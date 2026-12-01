@@ -13,8 +13,8 @@ use bkss_ui::{
     Thickness, Transition, effects::GlassStyle,
 };
 use gpui::{
-    AnyElement, App, AppContext, DisplayId, Div, Edges, Entity, Stateful, Window, div, img, point,
-    prelude::*, px, rgb, size,
+    AnyElement, App, AppContext, DisplayId, Div, Edges, Entity, Stateful, WeakEntity, Window, div,
+    img, point, prelude::*, px, rgb, size,
 };
 
 use crate::{actions::Actions, services::Services};
@@ -23,6 +23,7 @@ use super::{
     bars::{BottomBar, TopBar},
     calendar::CalendarView,
     commands::CommandListener,
+    control_center::{CONTROL_HEIGHT, CONTROL_WIDTH, ControlCenter},
     external_icon::IconIndex,
     feedback::{self, Feedback},
     icons::{self, Icon},
@@ -41,16 +42,18 @@ pub enum Panel {
     Weather,
     Power,
     Tray,
+    ControlCenter,
 }
 
 impl Panel {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Notifications,
         Self::Banners,
         Self::Calendar,
         Self::Weather,
         Self::Power,
         Self::Tray,
+        Self::ControlCenter,
     ];
 }
 
@@ -67,6 +70,7 @@ pub struct Desktop {
     open: RefCell<HashSet<(DisplayId, Panel)>>,
     feeds: RefCell<HashMap<DisplayId, Entity<NotificationFeed>>>,
     commands: RefCell<Option<Entity<CommandListener>>>,
+    control_centers: RefCell<HashMap<DisplayId, WeakEntity<ControlCenter>>>,
     pub selected_tray: RefCell<HashMap<DisplayId, TrayItemId>>,
 }
 
@@ -147,6 +151,15 @@ impl Desktop {
                 }
             }
         }
+        if panel == Panel::ControlCenter {
+            // The Wi-Fi agent stream is shared, not broadcast.
+            let previous = self.open.borrow().iter().find_map(|&(output, panel)| {
+                (panel == Panel::ControlCenter && output != display).then_some(output)
+            });
+            if let Some(output) = previous {
+                self.close(panel, output, cx);
+            }
+        }
         if panel == Panel::Notifications {
             let feed = self.feeds.borrow().get(&display).cloned();
             if let Some(feed) = feed {
@@ -157,6 +170,15 @@ impl Desktop {
             match handle.show(display, cx) {
                 Ok(()) => {
                     self.open.borrow_mut().insert((display, panel));
+                    if panel == Panel::ControlCenter
+                        && let Some(control) = self
+                            .control_centers
+                            .borrow()
+                            .get(&display)
+                            .and_then(WeakEntity::upgrade)
+                    {
+                        control.update(cx, ControlCenter::prepare_open);
+                    }
                     self.feedback.update(cx, |_, cx| cx.notify());
                 }
                 Err(error) => {
@@ -167,7 +189,17 @@ impl Desktop {
     }
 
     pub fn close(&self, panel: Panel, display: DisplayId, cx: &mut App) {
-        self.open.borrow_mut().remove(&(display, panel));
+        let was_open = self.open.borrow_mut().remove(&(display, panel));
+        if was_open
+            && panel == Panel::ControlCenter
+            && let Some(control) = self
+                .control_centers
+                .borrow()
+                .get(&display)
+                .and_then(WeakEntity::upgrade)
+        {
+            control.update(cx, ControlCenter::prepare_close);
+        }
         self.feedback.update(cx, |_, cx| cx.notify());
         if let Some(handle) = self.handles.borrow().get(&(display, panel)).cloned()
             && let Err(error) = handle.hide(display, cx)
@@ -188,6 +220,7 @@ impl Desktop {
             Panel::Weather => WEATHER_WIDTH,
             Panel::Power => 420.,
             Panel::Tray => 300.,
+            Panel::ControlCenter => CONTROL_WIDTH,
             Panel::Notifications | Panel::Banners => theme::PANEL_WIDTH,
         };
         div()
@@ -339,6 +372,7 @@ pub fn run() -> Result<(), ShellError> {
             open: RefCell::new(HashSet::new()),
             feeds: RefCell::new(HashMap::new()),
             commands: RefCell::new(None),
+            control_centers: RefCell::new(HashMap::new()),
             selected_tray: RefCell::new(HashMap::new()),
         });
         // Wayland display discovery can still be empty here; ready bars own panel registration.
@@ -447,6 +481,7 @@ fn register_panel(
         Panel::Weather => "bkss-weather",
         Panel::Power => "bkss-power",
         Panel::Tray => "bkss-tray",
+        Panel::ControlCenter => "bkss-control-center",
     };
     let declaration = Overlay::new()
         .namespace(namespace)
@@ -481,6 +516,33 @@ fn register_panel(
                 })
                 .enter_transition(Transition::slide_left().duration(Duration::from_millis(260)))
                 .exit_transition(Transition::slide_left().duration(Duration::from_millis(220)))
+        }
+        Panel::ControlCenter => {
+            let output = cx.find_display(display).ok_or_else(|| {
+                ShellError::setup(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "control panel display unavailable",
+                ))
+            })?;
+            let bounds = output.bounds().size;
+            let panel_size = size(
+                px(CONTROL_WIDTH).min((bounds.width - px(24.)).max(px(1.))),
+                px(CONTROL_HEIGHT).min((bounds.height - px(84.)).max(px(1.))),
+            );
+            let declaration = declaration
+                .surface_size(panel_size)
+                .anchor(Anchor::TOP | Anchor::RIGHT)
+                .margin(Edges {
+                    top: px(12.),
+                    right: px(12.),
+                    bottom: px(0.),
+                    left: px(0.),
+                })
+                .placement(Placement::Anchor {
+                    edges: Anchor::TOP | Anchor::LEFT,
+                    offset: point(px(0.), px(0.)),
+                });
+            control_center_motion(declaration, cx.reduce_motion())
         }
         Panel::Calendar => declaration
             .enter_transition(Transition::slide_left().duration(Duration::from_millis(260)))
@@ -552,6 +614,20 @@ fn register_panel(
             },
             cx,
         )?,
+        Panel::ControlCenter => declaration.mount(
+            runtime,
+            move |_, weak, window, cx| {
+                let runtime = weak.upgrade().ok_or_else(stopped)?;
+                let control =
+                    ControlCenter::mount(captured.clone(), display, &runtime, window, cx)?;
+                captured
+                    .control_centers
+                    .borrow_mut()
+                    .insert(display, control.downgrade());
+                Ok(control)
+            },
+            cx,
+        )?,
     };
     desktop
         .handles
@@ -560,9 +636,83 @@ fn register_panel(
     Ok(())
 }
 
+fn control_center_motion(declaration: Overlay, reduce_motion: bool) -> Overlay {
+    if reduce_motion {
+        return declaration;
+    }
+    // Slide presets are named for their enter direction; exit runs the preset in reverse.
+    declaration
+        .enter_transition(Transition::slide_left().duration(Duration::from_millis(240)))
+        .exit_transition(Transition::slide_left().duration(Duration::from_millis(200)))
+}
+
 #[cfg(test)]
 mod tests {
+    use gpui::{Render, TestAppContext, VisualTestContext};
+
     use super::*;
+
+    #[test]
+    fn control_center_enters_from_the_right_and_closes_to_the_right() {
+        struct Probe;
+
+        impl Render for Probe {
+            fn render(
+                &mut self,
+                _: &mut Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl gpui::IntoElement {
+                div().w(px(100.)).h(px(60.))
+            }
+        }
+
+        let cx = TestAppContext::single();
+        let runtime = cx.update(|cx| Shell::attach(cx, |_, _| Ok(())).unwrap());
+        let output = cx.update(|cx| cx.displays()[0].id());
+        let mounted = Rc::new(RefCell::new(None));
+        let captured = mounted.clone();
+        let handle = cx.update(|cx| {
+            let declaration = Overlay::new()
+                .output(output)
+                .surface_size(size(px(100.), px(60.)));
+            control_center_motion(declaration, false)
+                .mount(
+                    &runtime,
+                    move |instance, _, window, cx| {
+                        captured.replace(Some((instance, window.window_handle())));
+                        Ok(cx.new(|_| Probe))
+                    },
+                    cx,
+                )
+                .unwrap()
+        });
+        cx.update(|cx| handle.show(output, cx).unwrap());
+        cx.run_until_parked();
+        let (instance, window) = mounted.borrow_mut().take().unwrap();
+        cx.simulate_window_resize(window, size(px(100.), px(60.)));
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, &cx);
+        assert!(instance.animation_sample().translation_x.unwrap() > 0.);
+
+        cx.executor().advance_clock(Duration::from_millis(240));
+        visual.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        assert_eq!(instance.animation_sample().translation_x, Some(0.));
+
+        cx.update(|cx| handle.hide(output, cx).unwrap());
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(100));
+        visual.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        let exit_x = instance.animation_sample().translation_x.unwrap();
+        assert!(0. < exit_x && exit_x < 100.);
+
+        cx.executor().advance_clock(Duration::from_millis(100));
+        visual.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        assert!(instance.animation_sample().translation_x.is_none());
+        cx.update(|cx| runtime.shutdown(cx));
+    }
 
     #[test]
     fn ready_bar_registers_panels_after_an_empty_startup_display_snapshot() {
@@ -575,20 +725,21 @@ mod tests {
         );
         let first_ready = DisplayId::new(7);
         let pending = missing_panels(|panel| registered.contains(&(first_ready, panel)));
-        assert_eq!(pending.len(), 6);
+        assert_eq!(pending.len(), 7);
         assert!(pending.contains(&Panel::Power));
         assert!(pending.contains(&Panel::Weather));
+        assert!(pending.contains(&Panel::ControlCenter));
 
         registered.insert((first_ready, Panel::Notifications));
         assert!(ready_power_outputs(registered.iter().copied()).is_err());
         assert_eq!(
             missing_panels(|panel| registered.contains(&(first_ready, panel))).len(),
-            5
+            6
         );
         for panel in pending {
             registered.insert((first_ready, panel));
         }
-        assert_eq!(registered.len(), 6);
+        assert_eq!(registered.len(), 7);
         assert_eq!(
             ready_power_outputs(registered.iter().copied()).unwrap(),
             [first_ready]
@@ -597,7 +748,7 @@ mod tests {
 
         let second_ready = DisplayId::new(8);
         let pending = missing_panels(|panel| registered.contains(&(second_ready, panel)));
-        assert_eq!(pending.len(), 6);
+        assert_eq!(pending.len(), 7);
         assert!(pending.contains(&Panel::Weather));
     }
 }

@@ -8,7 +8,9 @@ use crate::{
 use gpui::App;
 use std::{
     error::Error,
-    fmt, fs, io,
+    fmt, fs,
+    future::Future,
+    io,
     num::NonZeroUsize,
     path::{Path, PathBuf},
 };
@@ -173,7 +175,17 @@ async fn run(
             Event::Closed | Event::Cancelled => return Ok(()),
             Event::Command(request) => {
                 let (request, reply) = request.into_parts();
-                let result = set_brightness(&root, request);
+                let result = futures_lite::future::race(
+                    async {
+                        cancellation.cancelled().await;
+                        None
+                    },
+                    async { Some(set_brightness(&root, request).await) },
+                )
+                .await;
+                let Some(result) = result else {
+                    return Ok(());
+                };
                 if !publish_state(&root, &commands, &publisher)? {
                     return Ok(());
                 }
@@ -259,7 +271,7 @@ fn read_number(path: &Path, operation: &'static str) -> Result<u64, BacklightErr
     })
 }
 
-fn set_brightness(root: &Path, request: SetBrightness) -> Result<(), BacklightError> {
+async fn set_brightness(root: &Path, request: SetBrightness) -> Result<(), BacklightError> {
     let name = Path::new(&request.device);
     if name.components().count() != 1
         || !matches!(
@@ -311,22 +323,81 @@ fn set_brightness(root: &Path, request: SetBrightness) -> Result<(), BacklightEr
             maximum,
         });
     }
-    fs::write(path.join("brightness"), request.brightness.to_string()).map_err(|source| {
-        if source.kind() == io::ErrorKind::NotFound {
-            BacklightError::DeviceUnavailable(request.device)
-        } else {
-            BacklightError::Io {
-                operation: "write brightness",
-                source,
-            }
+    write_brightness(
+        root,
+        &path.join("brightness"),
+        &request.device,
+        request.brightness,
+        |path, value| fs::write(path, value),
+        login1_set_brightness,
+    )
+    .await
+}
+
+async fn write_brightness<F, Fut>(
+    root: &Path,
+    path: &Path,
+    device: &str,
+    brightness: u64,
+    direct_write: impl FnOnce(&Path, &str) -> io::Result<()>,
+    login1_write: F,
+) -> Result<(), BacklightError>
+where
+    F: FnOnce(String, u64) -> Fut,
+    Fut: Future<Output = Result<(), BacklightError>>,
+{
+    match direct_write(path, &brightness.to_string()) {
+        Ok(()) => Ok(()),
+        Err(source)
+            if source.kind() == io::ErrorKind::PermissionDenied
+                && root == Path::new("/sys/class/backlight") =>
+        {
+            login1_write(device.to_owned(), brightness).await
         }
-    })
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            Err(BacklightError::DeviceUnavailable(device.to_owned()))
+        }
+        Err(source) => Err(BacklightError::Io {
+            operation: "write brightness",
+            source,
+        }),
+    }
+}
+
+async fn login1_set_brightness(device: String, brightness: u64) -> Result<(), BacklightError> {
+    let brightness = u32::try_from(brightness).map_err(|_| BacklightError::InvalidBrightness {
+        requested: brightness,
+        maximum: u32::MAX.into(),
+    })?;
+    let connection = zbus::Connection::system()
+        .await
+        .map_err(|source| login1_error("connect to login1 to set brightness", source))?;
+    let proxy = zbus::Proxy::new(
+        &connection,
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+    )
+    .await
+    .map_err(|source| login1_error("create login1 session proxy", source))?;
+    proxy
+        .call::<_, _, ()>("SetBrightness", &("backlight", device.as_str(), brightness))
+        .await
+        .map_err(|source| login1_error("set brightness through login1", source))
+}
+
+fn login1_error(operation: &'static str, source: zbus::Error) -> BacklightError {
+    BacklightError::Io {
+        operation,
+        source: io::Error::other(source),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{
+        cell::Cell,
         io::{Read, Write},
         os::unix::net::UnixStream,
         sync::mpsc,
@@ -351,13 +422,13 @@ mod tests {
         );
 
         assert!(matches!(
-            set_brightness(
+            futures_lite::future::block_on(set_brightness(
                 &root,
                 SetBrightness {
                     device: "panel".into(),
                     brightness: 9
                 }
-            ),
+            )),
             Err(BacklightError::InvalidBrightness { .. })
         ));
         assert_eq!(
@@ -365,25 +436,108 @@ mod tests {
             "3\n"
         );
         assert!(matches!(
-            set_brightness(
+            futures_lite::future::block_on(set_brightness(
                 &root,
                 SetBrightness {
                     device: "../outside".into(),
                     brightness: 1
                 }
-            ),
+            )),
             Err(BacklightError::DeviceUnavailable(_))
         ));
-        set_brightness(
+        futures_lite::future::block_on(set_brightness(
             &root,
             SetBrightness {
                 device: "panel".into(),
                 brightness: 5,
             },
-        )
+        ))
         .unwrap();
         assert_eq!(fs::read_to_string(device.join("brightness")).unwrap(), "5");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn writes_directly_and_uses_login1_only_for_default_sysfs_permission_denial() {
+        let custom_root = Path::new("/tmp/backlight-fixture");
+        let fallback_calls = Cell::new(0);
+        futures_lite::future::block_on(write_brightness(
+            custom_root,
+            Path::new("/tmp/backlight-fixture/panel/brightness"),
+            "panel",
+            5,
+            |_, value| {
+                assert_eq!(value, "5");
+                Ok(())
+            },
+            |_, _| {
+                fallback_calls.set(fallback_calls.get() + 1);
+                async { Ok(()) }
+            },
+        ))
+        .unwrap();
+        assert_eq!(fallback_calls.get(), 0);
+
+        let error = futures_lite::future::block_on(write_brightness(
+            custom_root,
+            Path::new("/tmp/backlight-fixture/panel/brightness"),
+            "panel",
+            5,
+            |_, _| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            |_, _| {
+                fallback_calls.set(fallback_calls.get() + 1);
+                async { Ok(()) }
+            },
+        ))
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            BacklightError::Io {
+                source,
+                operation: "write brightness"
+            } if source.kind() == io::ErrorKind::PermissionDenied
+        ));
+        assert_eq!(fallback_calls.get(), 0);
+
+        let arguments = Cell::new(None);
+        futures_lite::future::block_on(write_brightness(
+            Path::new("/sys/class/backlight"),
+            Path::new("/sys/class/backlight/panel/brightness"),
+            "panel",
+            5,
+            |_, _| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            |device, brightness| {
+                arguments.set(Some((device, brightness)));
+                async { Ok(()) }
+            },
+        ))
+        .unwrap();
+        assert_eq!(arguments.take(), Some(("panel".to_owned(), 5)));
+
+        let error = futures_lite::future::block_on(write_brightness(
+            Path::new("/sys/class/backlight"),
+            Path::new("/sys/class/backlight/panel/brightness"),
+            "panel",
+            6,
+            |_, _| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            |_, _| async {
+                Err(login1_error(
+                    "set brightness through login1",
+                    zbus::Error::Failure("denied".into()),
+                ))
+            },
+        ))
+        .unwrap_err();
+        assert!(matches!(
+            &error,
+            BacklightError::Io {
+                operation: "set brightness through login1",
+                source,
+            } if source.kind() == io::ErrorKind::Other
+                && source
+                    .get_ref()
+                    .is_some_and(|cause| cause.downcast_ref::<zbus::Error>().is_some())
+        ));
     }
 
     #[test]

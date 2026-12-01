@@ -57,6 +57,7 @@ pub struct TopBar {
     backlight: Live<BacklightState>,
     audio: Live<AudioState>,
     tray: Live<TrayState>,
+    _feedback_subscription: Subscription,
 }
 
 impl TopBar {
@@ -83,6 +84,7 @@ impl TopBar {
             backlight: Live::new(backlight, cx),
             audio: Live::new(audio, cx),
             tray: Live::new(tray, cx),
+            _feedback_subscription: cx.observe(&desktop.feedback, |_, _, cx| cx.notify()),
             desktop,
         }))
     }
@@ -149,12 +151,14 @@ impl Render for TopBar {
         }
 
         let mut tray = row().gap_1().flex_shrink_0();
+        let mut has_tray = false;
         if let Some(state) = self.tray.get(cx) {
             for item in state
                 .items
                 .into_iter()
                 .filter(|i| i.status != TrayStatus::Passive)
             {
+                has_tray = true;
                 let desktop = self.desktop.clone();
                 let display = self.display;
                 let action_item = item.clone();
@@ -227,6 +231,9 @@ impl Render for TopBar {
         } else {
             Icon::BluetoothOff
         };
+        let desktop = self.desktop.clone();
+        let display = self.display;
+        let control_open = desktop.is_open(Panel::ControlCenter, display);
         let right = row().gap_3().flex_shrink_0().child(
             bar_island(self.glass.element(GlassState::default(), cx))
                 .px_2()
@@ -265,8 +272,24 @@ impl Render for TopBar {
                         )
                         .child(audio),
                 )
-                .child(divider())
-                .child(tray.px_1()),
+                .when(has_tray, |bar| bar.child(divider()).child(tray.px_1()))
+                .child(divider().mr_0())
+                .child(
+                    bar_control(button(
+                        "control-center",
+                        "コントロール",
+                        move |_, cx| {
+                            desktop.toggle(Panel::ControlCenter, display, cx);
+                        },
+                    ))
+                    .aria_expanded(control_open)
+                    .w(px(BAR_CONTROL_HEIGHT))
+                    .px_0()
+                    .when(control_open, |view| view.bg(rgba(0xcba6f72e)))
+                    .child(
+                        Icon::Gear.render(if control_open { theme::PRIMARY } else { MUTED }, 22.),
+                    ),
+                ),
         );
 
         div()
@@ -327,7 +350,7 @@ pub(super) fn workspace_target(workspace: &Workspace) -> String {
     }
 }
 
-fn wifi_glyph(strength: Option<u8>) -> Icon {
+pub(super) fn wifi_glyph(strength: Option<u8>) -> Icon {
     match strength {
         None => Icon::WifiOff,
         Some(80..) => Icon::Wifi1,
@@ -338,12 +361,12 @@ fn wifi_glyph(strength: Option<u8>) -> Icon {
     }
 }
 
-fn volume_glyph(volume: f32, muted: bool) -> Icon {
+pub(super) fn volume_glyph(volume: f32, muted: bool) -> Icon {
     if muted {
         Icon::VolumeOff
-    } else if volume / 1.4 >= 0.66 {
+    } else if volume >= 0.66 {
         Icon::VolumeLow
-    } else if volume / 1.4 >= 0.33 {
+    } else if volume >= 0.33 {
         Icon::VolumeMedium
     } else {
         Icon::VolumeHigh
@@ -837,15 +860,21 @@ mod tests {
         assert_eq!(wifi_glyph(Some(40)), Icon::Wifi3);
         assert_eq!(wifi_glyph(Some(20)), Icon::Wifi4);
         assert_eq!(wifi_glyph(Some(19)), Icon::Wifi5);
-        assert_eq!(volume_glyph(1., true), Icon::VolumeOff);
-        assert_eq!(volume_glyph(1., false), Icon::VolumeLow);
-        assert_eq!(volume_glyph(0.5, false), Icon::VolumeMedium);
-        assert_eq!(volume_glyph(0.2, false), Icon::VolumeHigh);
         assert_eq!(battery_glyph(10., true), Icon::BatteryCharging);
         assert_eq!(battery_glyph(75., false), Icon::BatteryHigh);
         assert_eq!(battery_glyph(50., false), Icon::BatteryMedium);
         assert_eq!(battery_glyph(25., false), Icon::BatteryLow);
         assert_eq!(battery_glyph(24., false), Icon::BatteryVeryLow);
+    }
+
+    #[test]
+    fn volume_glyph_uses_the_sliders_100_percent_fallback_scale() {
+        assert_eq!(volume_glyph(0.32, false), Icon::VolumeHigh);
+        assert_eq!(volume_glyph(0.33, false), Icon::VolumeMedium);
+        assert_eq!(volume_glyph(0.65, false), Icon::VolumeMedium);
+        assert_eq!(volume_glyph(0.66, false), Icon::VolumeLow);
+        assert_eq!(volume_glyph(1.25, false), Icon::VolumeLow);
+        assert_eq!(volume_glyph(1.25, true), Icon::VolumeOff);
     }
 
     #[test]

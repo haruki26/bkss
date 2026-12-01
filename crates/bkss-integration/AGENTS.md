@@ -30,6 +30,6 @@ mise x -- cargo clippy -p bkss-integration --all-targets --all-features -- -D wa
 ```
 
 - D-Bus の protocol test は private bus を起動するため、実サービスへの接続は不要。`dbus-daemon` は Wi-Fi・Bluetooth・tray の試験で必須で、通知の試験だけは未導入時に skip する。
-- ビルドには `libpulse`／`libudev` の開発用ライブラリと `pkg-config` が必要。backlight の実操作には sysfs の書き込み権限が必要で、テストのためにユーザーの実機設定を変更しない。
+- ビルドには `libpulse`／`libudev` の開発用ライブラリと `pkg-config` が必要。backlight は sysfs へ直接書き込み、既定の `/sys/class/backlight` で権限拒否された場合のみ login1 の現在セッションへ委譲する。カスタム root では直接書き込みのみを行う。テストのためにユーザーの実機設定を変更しない。
 - private bus・合成 sysfs・headless GPUI の成功を実機対応済みの根拠にしない。
 - root の Lefthook は core／ui の設定だけを読むため、この crate の検証を hook 任せにしない。

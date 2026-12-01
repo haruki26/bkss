@@ -514,8 +514,10 @@ fn wait_for(
 }
 
 fn answer_before(
-    requests: impl std::future::Future<Output = Result<WifiAuthRequest, async_channel::RecvError>>,
-) -> WifiAuthRequest {
+    requests: impl std::future::Future<
+        Output = Result<(WifiAuthRequest, String, Option<String>), async_channel::RecvError>,
+    >,
+) -> (WifiAuthRequest, String, Option<String>) {
     match futures_lite::future::block_on(futures_lite::future::race(
         async { Some(requests.await.ok()) },
         async {
@@ -594,12 +596,15 @@ fn source_snapshot_events_and_new_saved_disconnect_controls_share_live_worker() 
     .expect("activate saved connection");
     assert_eq!(bus.state.activate_calls.load(Ordering::Acquire), 1);
 
-    let connect = disabled
+    let (profile_id, connect) = disabled
         .operations
-        .connect(AP_PATH)
-        .expect("dispatch temporary activation");
+        .connect_tagged(AP_PATH)
+        .expect("dispatch tagged temporary activation");
     let result = thread::spawn(move || futures_lite::future::block_on(connect));
-    let auth_request = answer_before(disabled.next_auth_request());
+    let (auth_request, connection_path, requested_profile_id) =
+        answer_before(disabled.next_identified_auth_request());
+    assert_eq!(connection_path, TEMP_PATH);
+    assert_eq!(requested_profile_id.as_deref(), Some(profile_id.as_str()));
     assert_eq!(auth_request.context.display_name, "�n");
     auth_request
         .responder

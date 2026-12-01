@@ -1,6 +1,6 @@
 use super::state::{
-    AuthRequests, WifiAuthContext, WifiAuthRequest, WifiCredentialField, WifiCredentials,
-    WifiSecurity, ssid_display,
+    AuthRequests, IdentifiedAuthRequest, WifiAuthContext, WifiAuthRequest, WifiCredentialField,
+    WifiCredentials, WifiSecurity, ssid_display,
 };
 use crate::base::{RespondError, Responder, auth};
 use std::{
@@ -36,7 +36,7 @@ type Waiting = Arc<Mutex<HashMap<RequestKey, Vec<Responder<WifiCredentials>>>>>;
 
 #[derive(Clone)]
 pub(crate) struct SecretAgent {
-    sender: async_channel::Sender<WifiAuthRequest>,
+    sender: async_channel::Sender<IdentifiedAuthRequest>,
     waiting: Waiting,
     network_manager_owner: String,
     next_request: Arc<AtomicU64>,
@@ -105,6 +105,10 @@ impl SecretAgent {
         }
 
         let context = auth_context(&connection);
+        let profile_id = connection
+            .get("connection")
+            .and_then(|values| values.get("id"))
+            .and_then(|value| String::try_from(value.try_clone().ok()?).ok());
         let required_fields = context.required_fields.clone();
         let (responder, pending) = auth::request(TIMEOUT)
             .map_err(|_| AgentError::NoSecrets("credential request unavailable".into()))?;
@@ -122,7 +126,11 @@ impl SecretAgent {
 
         if self
             .sender
-            .try_send(WifiAuthRequest { context, responder })
+            .try_send(IdentifiedAuthRequest {
+                request: WifiAuthRequest { context, responder },
+                connection_path: connection_path.to_string(),
+                profile_id,
+            })
             .is_err()
         {
             self.remove_waiter(&key);
@@ -451,6 +459,24 @@ mod tests {
         setting_name: &'static str,
         flags: u32,
     ) -> SecretsResponse {
+        get_secrets_for_profile(
+            connection,
+            destination,
+            setting_name,
+            flags,
+            "/org/freedesktop/NetworkManager/Settings/1",
+            "profile-a",
+        )
+    }
+
+    fn get_secrets_for_profile(
+        connection: Connection,
+        destination: String,
+        setting_name: &'static str,
+        flags: u32,
+        path: &'static str,
+        profile_id: &'static str,
+    ) -> SecretsResponse {
         client_call(connection, move |connection| {
             futures_lite::future::block_on(async move {
                 let proxy = zbus::Proxy::new(&connection, destination, OBJECT_PATH, IFACE).await?;
@@ -458,9 +484,8 @@ mod tests {
                     .call(
                         "GetSecrets",
                         &(
-                            auth_settings(),
-                            OwnedObjectPath::try_from("/org/freedesktop/NetworkManager/Settings/1")
-                                .expect("connection object path"),
+                            auth_settings(profile_id),
+                            OwnedObjectPath::try_from(path).expect("connection object path"),
                             setting_name,
                             Vec::<String>::new(),
                             flags,
@@ -471,7 +496,13 @@ mod tests {
         })
     }
 
-    fn auth_settings() -> Settings {
+    fn auth_settings(profile_id: &str) -> Settings {
+        let mut connection = HashMap::new();
+        connection.insert(
+            "id".to_owned(),
+            OwnedValue::try_from(zbus::zvariant::Value::from(profile_id))
+                .expect("connection profile ID"),
+        );
         let mut wireless = HashMap::new();
         wireless.insert(
             "ssid".to_owned(),
@@ -485,12 +516,13 @@ mod tests {
                 .expect("key management value"),
         );
         HashMap::from([
+            ("connection".to_owned(), connection),
             ("802-11-wireless".to_owned(), wireless),
             ("802-11-wireless-security".to_owned(), security),
         ])
     }
 
-    fn next_request(requests: &AuthRequests) -> Option<WifiAuthRequest> {
+    fn next_request(requests: &AuthRequests) -> Option<IdentifiedAuthRequest> {
         futures_lite::future::block_on(futures_lite::future::race(
             async { requests.recv().await.ok() },
             async {
@@ -516,8 +548,14 @@ mod tests {
             ALLOW_INTERACTION,
         );
         let request = next_request(&requests).expect("credential request");
-        assert_eq!(request.context.ssid, b"test-net");
+        assert_eq!(request.request.context.ssid, b"test-net");
+        assert_eq!(
+            request.connection_path,
+            "/org/freedesktop/NetworkManager/Settings/1"
+        );
+        assert_eq!(request.profile_id.as_deref(), Some("profile-a"));
         request
+            .request
             .responder
             .respond(WifiCredentials {
                 password: Some(Secret::new("private-passphrase".to_owned())),
@@ -526,7 +564,7 @@ mod tests {
             })
             .expect("answer once");
         assert_eq!(
-            request.responder.respond(WifiCredentials {
+            request.request.responder.respond(WifiCredentials {
                 password: Some(Secret::new("second-password".to_owned())),
                 identity: None,
                 username: None,
@@ -551,6 +589,54 @@ mod tests {
     }
 
     #[test]
+    fn private_bus_same_ssid_profiles_keep_distinct_exact_identities() {
+        let (_bus, manager, _agent_connection, destination, _agent, requests) = connections();
+        let first = get_secrets_for_profile(
+            manager.clone(),
+            destination.clone(),
+            "802-11-wireless-security",
+            ALLOW_INTERACTION,
+            "/org/freedesktop/NetworkManager/Settings/1",
+            "first-profile",
+        );
+        let second = get_secrets_for_profile(
+            manager,
+            destination,
+            "802-11-wireless-security",
+            ALLOW_INTERACTION,
+            "/org/freedesktop/NetworkManager/Settings/2",
+            "second-profile",
+        );
+        let first_request = next_request(&requests).expect("first credential request");
+        let second_request = next_request(&requests).expect("second credential request");
+
+        assert_eq!(first_request.request.context.ssid, b"test-net");
+        assert_eq!(second_request.request.context.ssid, b"test-net");
+        let mut identities = [
+            (first_request.connection_path, first_request.profile_id),
+            (second_request.connection_path, second_request.profile_id),
+        ];
+        identities.sort();
+        assert_eq!(
+            identities,
+            [
+                (
+                    "/org/freedesktop/NetworkManager/Settings/1".to_owned(),
+                    Some("first-profile".to_owned())
+                ),
+                (
+                    "/org/freedesktop/NetworkManager/Settings/2".to_owned(),
+                    Some("second-profile".to_owned())
+                )
+            ]
+        );
+        first_request.request.cancel();
+        second_request.request.cancel();
+        assert!(result_before(&first).is_err());
+        assert!(result_before(&second).is_err());
+    }
+
+    #[test]
     fn private_bus_caller_cancellation_returns_user_canceled_without_secrets() {
         let (_bus, manager, _agent_connection, destination, _agent, requests) = connections();
         let response = get_secrets(
@@ -560,12 +646,12 @@ mod tests {
             ALLOW_INTERACTION,
         );
         let request = next_request(&requests).expect("credential request");
-        let cloned_responder = request.responder.clone();
+        let cloned_responder = request.request.responder.clone();
 
-        request.cancel();
+        request.request.cancel();
 
         assert_eq!(
-            request.responder.respond(WifiCredentials {
+            request.request.responder.respond(WifiCredentials {
                 password: Some(Secret::new("must-not-publish".to_owned())),
                 identity: None,
                 username: None,
@@ -626,12 +712,18 @@ mod tests {
                 OwnedObjectPath::try_from("/org/freedesktop/NetworkManager/Settings/1")
                     .expect("connection object path");
             let save_error = proxy
-                .call::<_, _, ()>("SaveSecrets", &(auth_settings(), connection_path.clone()))
+                .call::<_, _, ()>(
+                    "SaveSecrets",
+                    &(auth_settings("profile-a"), connection_path.clone()),
+                )
                 .await
                 .expect_err("saving must fail rather than claim persistence");
             assert!(save_error.to_string().contains("NoSecrets"));
             proxy
-                .call::<_, _, ()>("DeleteSecrets", &(auth_settings(), connection_path))
+                .call::<_, _, ()>(
+                    "DeleteSecrets",
+                    &(auth_settings("profile-a"), connection_path),
+                )
                 .await
                 .expect("delete is idempotent");
         });
@@ -671,7 +763,7 @@ mod tests {
                 .expect("cancel pending request");
         });
         assert_eq!(
-            request.responder.respond(WifiCredentials {
+            request.request.responder.respond(WifiCredentials {
                 password: Some(Secret::new("late".to_owned())),
                 identity: None,
                 username: None,
@@ -679,7 +771,7 @@ mod tests {
             Err(RespondError::Cancelled)
         );
         assert_eq!(
-            second_request.responder.respond(WifiCredentials {
+            second_request.request.responder.respond(WifiCredentials {
                 password: Some(Secret::new("also late".to_owned())),
                 identity: None,
                 username: None,

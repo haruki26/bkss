@@ -16,7 +16,8 @@ pub struct BacklightState {
 }
 
 impl BacklightState {
-    /// Sets a device's raw sysfs brightness asynchronously.
+    /// Sets a device's raw brightness asynchronously, using login1 if default
+    /// sysfs permissions deny a direct write.
     ///
     /// The operation is admitted only while its source activation is alive.
     pub fn set_brightness(

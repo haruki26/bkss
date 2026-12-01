@@ -1,4 +1,9 @@
-use std::{collections::HashMap, fmt, num::NonZeroUsize};
+use std::{
+    collections::HashMap,
+    fmt,
+    num::NonZeroUsize,
+    sync::{Arc, Mutex},
+};
 
 use crate::{
     Operation,
@@ -135,17 +140,20 @@ impl BluetoothState {
         &self,
         device: impl Into<String>,
     ) -> Result<Operation<(), BluetoothError>, crate::DispatchError> {
-        self.dispatch(BluetoothCommand::Device(device.into(), DeviceAction::Pair))
+        match &self.commands {
+            Some(commands) => commands.pair(device.into()),
+            None => Err(crate::DispatchError::Inactive),
+        }
     }
 
     pub fn cancel_pairing(
         &self,
         device: impl Into<String>,
     ) -> Result<Operation<(), BluetoothError>, crate::DispatchError> {
-        self.dispatch(BluetoothCommand::Device(
-            device.into(),
-            DeviceAction::CancelPairing,
-        ))
+        match &self.commands {
+            Some(commands) => commands.cancel_pairing(device.into()),
+            None => Err(crate::DispatchError::Inactive),
+        }
     }
 
     pub fn remove_device(
@@ -176,12 +184,64 @@ pub(crate) enum BluetoothCommand {
     SetDiscoverable(String, bool),
     Discovery(String, bool),
     Device(String, DeviceAction),
+    Pair(String, u64),
     RemoveDevice(String, String),
+}
+
+struct PairAdmission {
+    id: u64,
+    device: String,
+    status: PairStatus,
+    cancel_requested: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PairStatus {
+    Queued,
+    Started,
+}
+
+// Admission IDs keep queued cancels from targeting a later Pair for the same device.
+#[derive(Default)]
+pub(crate) struct PairingAdmissions {
+    next_id: u64,
+    admitted: Vec<PairAdmission>,
+}
+
+impl PairingAdmissions {
+    pub(crate) fn start(&mut self, id: u64) -> bool {
+        let Some(index) = self.admitted.iter().position(|pairing| pairing.id == id) else {
+            return false;
+        };
+        if !self.admitted[index].cancel_requested {
+            self.admitted[index].status = PairStatus::Started;
+            return true;
+        }
+        self.admitted.remove(index);
+        false
+    }
+
+    pub(crate) fn finish(&mut self, id: u64) {
+        self.admitted.retain(|pairing| pairing.id != id);
+    }
+
+    pub(crate) fn retry_cancel(&mut self, id: u64) {
+        if let Some(pairing) = self.admitted.iter_mut().find(|pairing| pairing.id == id) {
+            pairing.cancel_requested = false;
+        }
+    }
+}
+
+pub(crate) struct PairCancellation {
+    pub(crate) id: u64,
+    pub(crate) device: String,
 }
 
 #[derive(Clone)]
 pub(crate) struct BluetoothCommandClient {
     commands: CommandHandle<BluetoothCommand, (), BluetoothError>,
+    cancellations: CommandHandle<PairCancellation, (), BluetoothError>,
+    pairings: Arc<Mutex<PairingAdmissions>>,
 }
 
 impl BluetoothCommandClient {
@@ -191,13 +251,59 @@ impl BluetoothCommandClient {
     ) -> Result<Operation<(), BluetoothError>, crate::DispatchError> {
         self.commands.dispatch(command)
     }
+
+    fn pair(&self, device: String) -> Result<Operation<(), BluetoothError>, crate::DispatchError> {
+        let mut pairings = self.pairings.lock().unwrap();
+        pairings.next_id = pairings.next_id.wrapping_add(1);
+        let id = pairings.next_id;
+        pairings.admitted.push(PairAdmission {
+            id,
+            device: device.clone(),
+            status: PairStatus::Queued,
+            cancel_requested: false,
+        });
+        match self.commands.dispatch(BluetoothCommand::Pair(device, id)) {
+            Ok(operation) => Ok(operation),
+            Err(error) => {
+                pairings.admitted.retain(|pairing| pairing.id != id);
+                Err(error)
+            }
+        }
+    }
+
+    fn cancel_pairing(
+        &self,
+        device: String,
+    ) -> Result<Operation<(), BluetoothError>, crate::DispatchError> {
+        let mut pairings = self.pairings.lock().unwrap();
+        let Some(pairing) = pairings
+            .admitted
+            .iter_mut()
+            .find(|pairing| pairing.device == device && !pairing.cancel_requested)
+        else {
+            return Ok(Box::pin(async { Ok(()) }));
+        };
+        pairing.cancel_requested = true;
+        if pairing.status == PairStatus::Queued {
+            return Ok(Box::pin(async { Ok(()) }));
+        }
+        match self.cancellations.dispatch(PairCancellation {
+            id: pairing.id,
+            device,
+        }) {
+            Ok(operation) => Ok(operation),
+            Err(error) => {
+                pairing.cancel_requested = false;
+                Err(error)
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DeviceAction {
     Connect,
     Disconnect,
-    Pair,
     CancelPairing,
 }
 
@@ -339,30 +445,46 @@ pub(super) async fn execute(
             let method = match action {
                 DeviceAction::Connect => "Connect",
                 DeviceAction::Disconnect => "Disconnect",
-                DeviceAction::Pair => "Pair",
                 DeviceAction::CancelPairing => "CancelPairing",
             };
             backend::call(connection, &path, DEVICE, method).await
         }
+        BluetoothCommand::Pair(path, _) => backend::call(connection, &path, DEVICE, "Pair").await,
         BluetoothCommand::RemoveDevice(adapter, device) => {
             backend::call_with_path(connection, &adapter, ADAPTER, "RemoveDevice", device).await
         }
     }
 }
 
+pub(super) struct BluetoothCommandChannels {
+    pub(super) client: BluetoothCommandClient,
+    pub(super) commands: command::CommandReceiver<BluetoothCommand, (), BluetoothError>,
+    pub(super) cancellations: command::CommandReceiver<PairCancellation, (), BluetoothError>,
+    pub(super) pairings: Arc<Mutex<PairingAdmissions>>,
+}
+
 pub(super) fn command_channel(
     cancellation: crate::base::worker::Cancellation,
-) -> (
-    BluetoothCommandClient,
-    command::CommandReceiver<BluetoothCommand, (), BluetoothError>,
-) {
-    let (commands, receiver) = command::channel(NonZeroUsize::MIN, cancellation);
-    (BluetoothCommandClient { commands }, receiver)
+) -> BluetoothCommandChannels {
+    let pairings = Arc::new(Mutex::new(PairingAdmissions::default()));
+    let (commands, receiver) = command::channel(NonZeroUsize::MIN, cancellation.clone());
+    let (cancellations, cancellation_receiver) = command::channel(NonZeroUsize::MIN, cancellation);
+    BluetoothCommandChannels {
+        client: BluetoothCommandClient {
+            commands,
+            cancellations,
+            pairings: Arc::clone(&pairings),
+        },
+        commands: receiver,
+        cancellations: cancellation_receiver,
+        pairings,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_lite::future::block_on;
 
     fn object(
         path: &str,
@@ -459,6 +581,36 @@ mod tests {
         assert!(!valid_path("/org/bluez/hci0/"));
         assert!(!valid_path("org/bluez/hci0"));
         assert!(valid_path("/org/bluez/hci0"));
+    }
+
+    #[test]
+    fn queued_pair_cancellation_does_not_need_a_full_cancel_lane() {
+        let (_cancel_sender, cancellation) = crate::base::worker::cancellation_channel();
+        let channels = command_channel(cancellation);
+        let first_pair = channels.client.pair("/device".into()).unwrap();
+        let request = block_on(channels.commands.recv()).unwrap();
+        let (command, _reply) = request.into_parts();
+        let BluetoothCommand::Pair(_, first_id) = command else {
+            panic!("expected first Pair");
+        };
+        assert!(channels.pairings.lock().unwrap().start(first_id));
+
+        let queued_pair = channels.client.pair("/device".into()).unwrap();
+        let _active_cancel = channels.client.cancel_pairing("/device".into()).unwrap();
+        let queued_cancel = channels.client.cancel_pairing("/device".into()).unwrap();
+        assert!(block_on(queued_cancel).is_ok());
+
+        let request = block_on(channels.commands.recv()).unwrap();
+        let (command, _reply) = request.into_parts();
+        let BluetoothCommand::Pair(_, queued_id) = command else {
+            panic!("expected queued Pair");
+        };
+        assert!(!channels.pairings.lock().unwrap().start(queued_id));
+
+        let request = block_on(channels.cancellations.recv()).unwrap();
+        let (cancel, _reply) = request.into_parts();
+        assert_eq!(cancel.id, first_id);
+        drop((first_pair, queued_pair));
     }
 
     fn interface(name: &str) -> OwnedInterfaceName {

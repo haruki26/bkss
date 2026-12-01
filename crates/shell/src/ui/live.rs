@@ -8,7 +8,18 @@ pub struct Live<T: Clone + 'static> {
 
 impl<T: Clone + 'static> Live<T> {
     pub fn new<Owner: 'static>(binding: MountedBinding<T>, cx: &mut Context<Owner>) -> Self {
-        let subscription = binding.reactive().observe(cx, |_, _, cx| cx.notify());
+        Self::observe(binding, cx, |_, _, _| {})
+    }
+
+    pub fn observe<Owner: 'static>(
+        binding: MountedBinding<T>,
+        cx: &mut Context<Owner>,
+        mut on_change: impl FnMut(&mut Owner, &SourceState<T>, &mut Context<Owner>) + 'static,
+    ) -> Self {
+        let subscription = binding.reactive().observe(cx, move |owner, state, cx| {
+            on_change(owner, state, cx);
+            cx.notify();
+        });
         Self {
             binding,
             _subscription: subscription,

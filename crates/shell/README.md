@@ -48,7 +48,13 @@ Hyprland の自動起動には、この checkout の `target/release/bkss` の�
 ./target/release/bkss toggle powermenu
 ```
 
-## Glass の設定
+## コントロールパネル
+
+上部バーでシステムトレイ右側の歯車をクリックすると開閉できる。Wi-Fi と Bluetooth は各項目から一覧を開き、接続や切断を操作する。ディスプレイの明るさとスピーカー音量はスライダーで調整できる。サウンド欄では出力先、スピーカーのミュート、マイクのミュートを変更できる。
+
+バックライトは sysfs へ直接書き込み、既定のパスで権限が拒否された場合は login1 経由で調整する。パネル背景のブラーは次節のレイヤールールで有効にする。
+
+## Glass とレイヤーブラーの設定
 
 Glass の背景効果には、互換性のある Hyprglass の導入と Hyprland 設定が必要。[導入手順](../../docs/hyprglass.md)に従ってプラグインをロードした後、Hyprland の Lua 設定に次を追加する。library の example 用設定とは対象 namespace が異なる。
 
@@ -75,20 +81,23 @@ for _, namespace in ipairs({
     })
 end
 hg.layer("bkss-notifications", { exclude = true })
+hg.layer("bkss-control-center", { exclude = true })
 hg.config({ layers = { enabled = true } })
 ```
 
-通常の window と subsurface は対象にしない。通知センターの背景には Hyprglass ではなく Hyprland 標準のブラーを使う。既存の Hyprglass のプリセット一覧に `bkss-notifications` を追加していた場合は取り除き、上記の除外ルールを入れる。
+通常の window と subsurface は対象にしない。通知センターとコントロールパネルの背景には Hyprglass ではなく Hyprland 標準のブラーを使う。両方の namespace を Hyprglass のプリセット一覧に含めず、上記の除外ルールを入れる。
 
-Hyprland の `decoration.blur.enabled` を有効にし、次のレイヤールールを追加してから `hyprctl reload` を実行する。`ignore_alpha = 0.0` で背景が描かれた範囲だけをぼかし、`no_anim = true` で Hyprland 側のレイヤーアニメーションを無効にする。通知センターは BKSS のアニメーションで右から現れ、閉じると右へ戻る。BKSS は設定の変更や reload を自動では行わない。
+Hyprland の `decoration.blur.enabled` を有効にし、次のレイヤールールを追加してから `hyprctl reload` を実行する。`ignore_alpha = 0.0` で背景が描かれた範囲だけをぼかし、`no_anim = true` で Hyprland 側のレイヤーアニメーションを無効にする。通知センターとコントロールパネルは、右から現れて右へ閉じる。BKSS は設定の変更や reload を自動では行わない。
 
 ```lua
-hl.layer_rule({
-    match = { namespace = "bkss-notifications" },
-    blur = true,
-    ignore_alpha = 0.0,
-    no_anim = true,
-})
+for _, namespace in ipairs({ "bkss-notifications", "bkss-control-center" }) do
+    hl.layer_rule({
+        match = { namespace = namespace },
+        blur = true,
+        ignore_alpha = 0.0,
+        no_anim = true,
+    })
+end
 ```
 
 BKSS の example にある `bkss-bottom-bar` は example 専用の名前であり、このシェルの名前とは異なる。通常の半透明描画だけでは、背景のぼかし・屈折が成立したことにはならない。反映後は `hyprctl configerrors`、`hyprctl plugin list`、`hyprctl -j hyprglass status` と実画面を確認する。

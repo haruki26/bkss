@@ -159,6 +159,7 @@ pub(crate) async fn connect_saved(
 pub(crate) async fn connect_new(
     connection: &Connection,
     access_point_path: &str,
+    profile_id: &str,
 ) -> Result<(), WifiError> {
     let manager = Proxy::new(connection, NM, NM_PATH, NM_IFACE).await?;
     let paths: Vec<OwnedObjectPath> = manager.call("GetDevices", &()).await?;
@@ -189,7 +190,7 @@ pub(crate) async fn connect_new(
     let rsn: u32 = ap.get_property("RsnFlags").await?;
     let mut settings: HashMap<&str, HashMap<&str, zbus::zvariant::Value<'_>>> = HashMap::new();
     let mut connection_settings = HashMap::new();
-    connection_settings.insert("id", zbus::zvariant::Value::from("BKSS temporary Wi-Fi"));
+    connection_settings.insert("id", zbus::zvariant::Value::from(profile_id));
     connection_settings.insert("type", zbus::zvariant::Value::from("802-11-wireless"));
     connection_settings.insert("autoconnect", zbus::zvariant::Value::from(false));
     settings.insert("connection", connection_settings);

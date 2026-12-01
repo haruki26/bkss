@@ -2,6 +2,7 @@ mod banner_stack;
 mod bars;
 mod calendar;
 mod commands;
+mod control_center;
 mod desktop;
 mod external_icon;
 mod feedback;

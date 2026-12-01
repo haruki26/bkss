@@ -123,6 +123,88 @@ fn private_bluez_agent_pair_cancel_and_release_lifecycle() {
         1
     );
 
+    let cancel_before_pair = current_state(&cx, &reactive)
+        .cancel_pairing(DEVICE_PATH)
+        .expect("cancel command admitted");
+    assert!(
+        spawn_operation(cancel_before_pair)
+            .recv_timeout(Duration::from_secs(3))
+            .expect("cancel-before-pair result")
+            .is_ok()
+    );
+    assert_eq!(control.shared.cancel_count.load(Ordering::Acquire), 0);
+
+    let pair = current_state(&cx, &reactive)
+        .pair(DEVICE_PATH)
+        .expect("pair command admitted");
+    let pair_result = spawn_operation(pair);
+    let _pending = wait_for_auth(&cx, &reactive);
+    let wrong_device_cancel = current_state(&cx, &reactive)
+        .cancel_pairing("/org/bluez/hci0/dev_BB")
+        .expect("wrong-device cancel admitted");
+    assert!(
+        spawn_operation(wrong_device_cancel)
+            .recv_timeout(Duration::from_secs(3))
+            .expect("wrong-device cancel result")
+            .is_ok()
+    );
+    assert_eq!(control.shared.cancel_count.load(Ordering::Acquire), 0);
+
+    let cancel = current_state(&cx, &reactive)
+        .cancel_pairing(DEVICE_PATH)
+        .expect("active Pair cancellation admitted");
+    assert!(
+        spawn_operation(cancel)
+            .recv_timeout(Duration::from_secs(3))
+            .expect("CancelPairing result")
+            .is_ok()
+    );
+    assert_eq!(control.shared.cancel_count.load(Ordering::Acquire), 1);
+    assert!(
+        pair_result
+            .recv_timeout(Duration::from_secs(3))
+            .expect("Pair ends after CancelPairing")
+            .is_err()
+    );
+    wait_for_no_auth(&cx, &reactive);
+
+    let pair_count = control.shared.pair_count.load(Ordering::Acquire);
+    let discovery = current_state(&cx, &reactive)
+        .start_discovery(ADAPTER_PATH)
+        .expect("discovery command admitted");
+    let discovery_result = spawn_operation(discovery);
+    control.wait_for_discovery();
+    let queued_pair = current_state(&cx, &reactive)
+        .pair(DEVICE_PATH)
+        .expect("Pair admitted behind discovery");
+    let queued_pair_result = spawn_operation(queued_pair);
+    let queued_cancel = current_state(&cx, &reactive)
+        .cancel_pairing(DEVICE_PATH)
+        .expect("queued Pair cancellation admitted");
+    assert!(
+        spawn_operation(queued_cancel)
+            .recv_timeout(Duration::from_secs(3))
+            .expect("queued Pair cancel result")
+            .is_ok()
+    );
+    control.release_discovery();
+    assert!(
+        discovery_result
+            .recv_timeout(Duration::from_secs(3))
+            .expect("discovery result")
+            .is_ok()
+    );
+    assert!(
+        queued_pair_result
+            .recv_timeout(Duration::from_secs(3))
+            .expect("cancelled queued Pair result")
+            .is_err()
+    );
+    assert_eq!(
+        control.shared.pair_count.load(Ordering::Acquire),
+        pair_count
+    );
+
     let pair = initial.pair(DEVICE_PATH).expect("pair command admitted");
     let pair_result = spawn_operation(pair);
     let pending = wait_for_auth(&cx, &reactive);
@@ -287,6 +369,10 @@ struct Shared {
     registration: Mutex<Option<Registration>>,
     register_count: std::sync::atomic::AtomicUsize,
     last_pin: Mutex<Option<String>>,
+    cancel_count: std::sync::atomic::AtomicUsize,
+    pair_count: std::sync::atomic::AtomicUsize,
+    discovery_started: Mutex<Option<mpsc::SyncSender<()>>>,
+    discovery_release: async_channel::Receiver<()>,
 }
 
 #[derive(Clone)]
@@ -325,7 +411,12 @@ impl FakeAdapter {
         self.0.powered.store(value, Ordering::Release);
     }
 
-    async fn start_discovery(&self) {}
+    async fn start_discovery(&self) {
+        if let Some(started) = self.0.discovery_started.lock().unwrap().take() {
+            let _ = started.send(());
+        }
+        let _ = self.0.discovery_release.recv().await;
+    }
     async fn stop_discovery(&self) {}
     async fn remove_device(&self, _device: OwnedObjectPath) {}
 }
@@ -340,9 +431,34 @@ struct FakeDevice {
 impl FakeDevice {
     async fn connect(&self) {}
     async fn disconnect(&self) {}
-    async fn cancel_pairing(&self) {}
+    async fn cancel_pairing(&self) {
+        self.shared.cancel_count.fetch_add(1, Ordering::AcqRel);
+        let registration = self
+            .shared
+            .registration
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|registration| Registration {
+                owner: registration.owner.clone(),
+                path: registration.path.clone(),
+                capability: registration.capability.clone(),
+            });
+        if let Some(registration) = registration
+            && let Ok(proxy) = Proxy::new(
+                &self.connection,
+                registration.owner.as_str(),
+                registration.path.as_str(),
+                AGENT_INTERFACE,
+            )
+            .await
+        {
+            let _ = proxy.call::<_, _, ()>("Cancel", &()).await;
+        }
+    }
 
     async fn pair(&self) -> fdo::Result<()> {
+        self.shared.pair_count.fetch_add(1, Ordering::AcqRel);
         let registration = self
             .shared
             .registration
@@ -406,9 +522,23 @@ impl FakeAgentManager {
 struct FakeControl {
     connection: Connection,
     shared: Arc<Shared>,
+    discovery_started: Mutex<mpsc::Receiver<()>>,
+    discovery_release: async_channel::Sender<()>,
 }
 
 impl FakeControl {
+    fn wait_for_discovery(&self) {
+        self.discovery_started
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(3))
+            .expect("fake StartDiscovery began");
+    }
+
+    fn release_discovery(&self) {
+        let _ = self.discovery_release.try_send(());
+    }
+
     fn set_powered(&self, powered: bool) {
         self.shared.powered.store(powered, Ordering::Release);
         let changed = HashMap::from([("Powered", OwnedValue::from(powered))]);
@@ -474,12 +604,18 @@ fn fake_bluez(
     Arc<FakeControl>,
 ) {
     let address = address.to_owned();
+    let (discovery_started, discovery_waiter) = mpsc::sync_channel(1);
+    let (discovery_release, discovery_gate) = async_channel::bounded(1);
     let shared = Arc::new(Shared {
         objects: Mutex::new(initial_objects()),
         powered: AtomicBool::new(true),
         registration: Mutex::new(None),
         register_count: std::sync::atomic::AtomicUsize::new(0),
         last_pin: Mutex::new(None),
+        cancel_count: std::sync::atomic::AtomicUsize::new(0),
+        pair_count: std::sync::atomic::AtomicUsize::new(0),
+        discovery_started: Mutex::new(Some(discovery_started)),
+        discovery_release: discovery_gate,
     });
     let thread_shared = Arc::clone(&shared);
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -536,7 +672,12 @@ fn fake_bluez(
     (
         worker,
         stop_tx,
-        Arc::new(FakeControl { connection, shared }),
+        Arc::new(FakeControl {
+            connection,
+            shared,
+            discovery_started: Mutex::new(discovery_waiter),
+            discovery_release,
+        }),
     )
 }
 

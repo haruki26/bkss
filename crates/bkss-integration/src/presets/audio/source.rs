@@ -39,6 +39,7 @@ enum DeviceKind {
 enum Request {
     Volume(DeviceKind, f32),
     Mute(DeviceKind, bool),
+    DefaultSink(String),
 }
 
 #[derive(Clone)]
@@ -84,6 +85,16 @@ impl AudioControl {
             .dispatch(Request::Mute(DeviceKind::Source, muted))
             .map_err(AudioControlError::Dispatch)
     }
+
+    /// Sets the server's default sink without explicitly moving any active streams.
+    pub fn set_default_sink(
+        &self,
+        name: &str,
+    ) -> Result<Operation<(), AudioError>, AudioControlError> {
+        self.commands
+            .dispatch(Request::DefaultSink(name.to_owned()))
+            .map_err(AudioControlError::Dispatch)
+    }
 }
 
 #[derive(Debug)]
@@ -115,6 +126,16 @@ fn volume_request(kind: DeviceKind, volume: f32) -> Result<Request, AudioControl
         return Err(AudioControlError::InvalidVolume);
     }
     Ok(Request::Volume(kind, volume))
+}
+
+fn validate_default_sink_name(name: &str) -> Result<(), AudioError> {
+    if name.contains('\0') {
+        return Err(AudioError::Backend {
+            operation: "set default audio sink",
+            cause: "sink name contains a NUL byte".into(),
+        });
+    }
+    Ok(())
 }
 
 pub struct Audio;
@@ -241,10 +262,19 @@ fn run_audio(
                     return Ok(());
                 }
                 let (request, reply) = request.into_parts();
-                let result =
-                    apply_request(&mut mainloop, &context, &current, request, &cancellation);
+                let result = apply_request(
+                    &mut mainloop,
+                    &mut context,
+                    &current,
+                    request,
+                    &cancellation,
+                );
                 if cancellation.is_cancelled() {
                     return Ok(());
+                }
+                if result.is_ok() {
+                    // A server change may arrive separately from the command callback.
+                    dirty.set(true);
                 }
                 reply(result);
             }
@@ -457,7 +487,7 @@ fn command_progress(
 
 fn apply_request(
     mainloop: &mut Mainloop,
-    context: &Context,
+    context: &mut Context,
     snapshot: &Snapshot,
     request: Request,
     cancellation: &Cancellation,
@@ -465,6 +495,18 @@ fn apply_request(
     let (kind, volume, mute) = match request {
         Request::Volume(kind, value) => (kind, Some(value), None),
         Request::Mute(kind, value) => (kind, None, Some(value)),
+        Request::DefaultSink(name) => {
+            validate_default_sink_name(&name)?;
+            let done = Rc::new(Cell::new(false));
+            let success = Rc::new(Cell::new(false));
+            let done_callback = Rc::clone(&done);
+            let success_callback = Rc::clone(&success);
+            let operation = context.set_default_sink(&name, move |ok| {
+                success_callback.set(ok);
+                done_callback.set(true);
+            });
+            return wait_command(mainloop, context, operation, done, success, cancellation);
+        }
     };
     let done = Rc::new(Cell::new(false));
     let success = Rc::new(Cell::new(false));
@@ -553,6 +595,17 @@ fn apply_request(
             }
         }
     };
+    wait_command(mainloop, context, operation, done, success, cancellation)
+}
+
+fn wait_command(
+    mainloop: &mut Mainloop,
+    context: &Context,
+    operation: libpulse_binding::operation::Operation<dyn FnMut(bool)>,
+    done: Rc<Cell<bool>>,
+    success: Rc<Cell<bool>>,
+    cancellation: &Cancellation,
+) -> Result<(), AudioError> {
     loop {
         if cancellation.is_cancelled() {
             return Err(AudioError::Connection(
@@ -629,6 +682,44 @@ mod tests {
             control.set_output_muted(true),
             Err(AudioControlError::Dispatch(crate::DispatchError::Inactive))
         ));
+        drop(receiver);
+    }
+
+    #[test]
+    fn default_sink_validates_names_at_the_worker_boundary() {
+        let (cancel_sender, cancellation) = worker::cancellation_channel();
+        let (commands, receiver) =
+            command::channel::<Request, (), AudioError>(NonZeroUsize::MIN, cancellation);
+        let control = AudioControl { commands };
+
+        let invalid = control
+            .set_default_sink("invalid\0sink")
+            .expect("validation happens on the worker");
+        let request = block_on(receiver.recv()).expect("request reaches worker");
+        let (request, reply) = request.into_parts();
+        let Request::DefaultSink(name) = request else {
+            panic!("default sink request expected");
+        };
+        let result = validate_default_sink_name(&name);
+        assert!(matches!(
+            result,
+            Err(AudioError::Backend {
+                operation: "set default audio sink",
+                ref cause,
+            }) if cause == "sink name contains a NUL byte"
+        ));
+        reply(result);
+        assert!(block_on(invalid).is_err());
+
+        let operation = control
+            .set_default_sink("usb_output")
+            .expect("valid sink name is admitted");
+        let request = block_on(receiver.recv()).expect("valid request reaches worker");
+        let (request, reply) = request.into_parts();
+        assert!(matches!(request, Request::DefaultSink(name) if name == "usb_output"));
+        reply(Ok(()));
+        block_on(operation).expect("fake worker replies successfully");
+        drop(cancel_sender);
         drop(receiver);
     }
 
