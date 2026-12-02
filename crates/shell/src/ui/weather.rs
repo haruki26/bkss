@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use bkss_core::{RuntimeHandle, ShellError};
-use bkss_ui::effects::{GlassState, MountedGlass};
+use bkss_ui::effects::{GlassState, MountedGlassDecoration};
 use gpui::{
     App, AppContext, Context, DisplayId, Div, Entity, FontWeight, IntoElement, Render, Window, div,
     prelude::*, px, rgb,
@@ -22,7 +22,7 @@ pub(super) const WEATHER_WIDTH: f32 = 260.;
 pub(super) struct WeatherView {
     desktop: Rc<Desktop>,
     display: DisplayId,
-    glass: MountedGlass,
+    glass: MountedGlassDecoration,
     weather: Live<WeatherState>,
     _lifetime: PanelLifetime,
 }
@@ -37,7 +37,7 @@ impl WeatherView {
         let weather = runtime.mount(&desktop.services.weather, cx)?;
         Ok(cx.new(|cx| Self {
             display,
-            glass: MountedGlass::new(desktop.calendar_style.clone(), cx),
+            glass: MountedGlassDecoration::new(desktop.calendar_style.clone(), cx),
             weather: Live::new(weather, cx),
             _lifetime: desktop.lifetime(Panel::Weather, display),
             desktop,
@@ -244,7 +244,7 @@ pub(super) fn weather_icon(condition: WeatherCondition) -> Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bkss_ui::effects::GlassElement;
+    use bkss_ui::effects::GlassDecoration;
     use gpui::{AvailableSpace, Bounds, Pixels, TestAppContext, TextAlign, point, size};
     use std::cell::Cell;
 
@@ -281,7 +281,7 @@ mod tests {
                                     assert_eq!(window.text_style().text_align, TextAlign::Center);
                                     measured.set(children.try_into().unwrap());
                                 });
-                            let glass = GlassElement::new()
+                            let glass = GlassDecoration::new()
                                 .w(px(WEATHER_WIDTH))
                                 .max_w_full()
                                 .p_4()

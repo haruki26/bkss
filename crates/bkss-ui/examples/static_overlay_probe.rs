@@ -432,7 +432,7 @@ impl Owner {
                     display,
                     measured,
                     clicks: 0,
-                    glass: bkss_ui::effects::MountedGlass::new(GlassStyle::default(), cx),
+                    glass: bkss_ui::effects::MountedGlassDecoration::new(GlassStyle::default(), cx),
                 }))
             },
             cx,
@@ -724,7 +724,7 @@ struct Reference {
     display: DisplayId,
     measured: Rc<Cell<Option<Bounds<Pixels>>>>,
     clicks: u64,
-    glass: bkss_ui::effects::MountedGlass,
+    glass: bkss_ui::effects::MountedGlassDecoration,
 }
 
 impl Render for Reference {

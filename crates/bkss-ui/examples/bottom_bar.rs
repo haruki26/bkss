@@ -7,7 +7,7 @@
 use std::{io, process::ExitCode, time::Duration};
 
 use bkss_core::{GlassColor, GlassStyle, Shell, ShellError};
-use bkss_ui::effects::{GlassState, MountedGlass};
+use bkss_ui::effects::{GlassState, MountedGlassDecoration};
 use bkss_ui::{Bar, BarAlignment, DisplaySelection, Thickness};
 use gpui::{
     AppContext, Bounds, Context, DisplayId, Edges, MouseButton, Render, Window, WindowBounds,
@@ -214,7 +214,7 @@ struct Controls {
     display: DisplayId,
     clicks: u64,
     logged_layout: bool,
-    glass: MountedGlass,
+    glass: MountedGlassDecoration,
 }
 
 impl Render for Controls {
@@ -328,7 +328,7 @@ fn run(args: Args, style: GlassStyle) -> Result<(), ShellError> {
                     display,
                     clicks: 0,
                     logged_layout: false,
-                    glass: MountedGlass::new(style.clone(), cx),
+                    glass: MountedGlassDecoration::new(style.clone(), cx),
                 }))
             },
             cx,

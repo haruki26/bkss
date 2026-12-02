@@ -431,7 +431,7 @@ fn notification_surface_size(
 mod tests {
     use super::*;
     use crate::ui::notification::card::card_button;
-    use bkss_ui::effects::{GlassState, MountedGlass};
+    use bkss_ui::effects::{GlassState, MountedGlassDecoration};
     use gpui::{Size, px, size};
     use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -476,7 +476,7 @@ mod tests {
     struct PanelProbe {
         height: f32,
         limit: Size<Pixels>,
-        glass: MountedGlass,
+        glass: MountedGlassDecoration,
         panel: gpui::ScrollHandle,
         scroll: gpui::ScrollHandle,
     }
@@ -486,7 +486,7 @@ mod tests {
             Self {
                 height,
                 limit,
-                glass: MountedGlass::new(theme::glass_style(22.).unwrap(), cx),
+                glass: MountedGlassDecoration::new(theme::glass_style(22.).unwrap(), cx),
                 panel: gpui::ScrollHandle::new(),
                 scroll: gpui::ScrollHandle::new(),
             }

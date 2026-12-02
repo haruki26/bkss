@@ -11,7 +11,7 @@ use bkss_core::{
     GlassBorder, GlassColor, GlassStyle, MountedBinding, ReactiveSubscription, Shell, ShellError,
     Source, SourceDescriptor, SourcePublisher, WeakRuntimeHandle,
 };
-use bkss_ui::effects::{GlassState, MountedGlass};
+use bkss_ui::effects::{GlassState, MountedGlassDecoration};
 use bkss_ui::{
     Bar as ShellBar, DisplaySelection, KeyboardInteractivity, Overlay, SurfaceHandle, Thickness,
 };
@@ -135,7 +135,7 @@ impl Session {
                     &runtime,
                     move |instance, _, _, cx| {
                         Ok(cx.new(|cx| Bar {
-                            glass: MountedGlass::new(GlassStyle::default(), cx),
+                            glass: MountedGlassDecoration::new(GlassStyle::default(), cx),
                             display: instance.display_id(),
                             session: weak.clone(),
                         }))
@@ -258,7 +258,7 @@ impl Render for Controls {
 struct Bar {
     display: DisplayId,
     session: std::rc::Weak<Session>,
-    glass: MountedGlass,
+    glass: MountedGlassDecoration,
 }
 impl Render for Bar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -288,7 +288,7 @@ struct Content {
     _subscription: ReactiveSubscription,
     clicks: u64,
     focus: gpui::FocusHandle,
-    glass: MountedGlass,
+    glass: MountedGlassDecoration,
 }
 impl Render for Content {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -422,7 +422,7 @@ fn run(args: Args) -> Result<(), ShellError> {
                             _subscription: subscription,
                             clicks: 0,
                             focus,
-                            glass: MountedGlass::new(content_style.clone(), cx),
+                            glass: MountedGlassDecoration::new(content_style.clone(), cx),
                         }
                     }))
                 },

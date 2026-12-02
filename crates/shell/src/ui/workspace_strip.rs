@@ -6,7 +6,7 @@ use std::{
 
 use bkss_core::{MountedBinding, ReactiveSubscription, SourceState};
 use bkss_integration::{ActiveWorkspace, HyprlandClient, HyprlandState};
-use bkss_ui::effects::{GlassState, MountedGlass};
+use bkss_ui::effects::{GlassState, MountedGlassDecoration};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, IntoElement, Render, ScrollHandle,
     SpringAnimation, SpringConfig, Window, canvas, div, ease_in_out, point, prelude::*, px, rgb,
@@ -412,7 +412,7 @@ pub struct WorkspaceStrip {
     desktop: Rc<Desktop>,
     binding: MountedBinding<HyprlandState>,
     _subscription: ReactiveSubscription,
-    glass: MountedGlass,
+    glass: MountedGlassDecoration,
     model: Model,
     scroll: ScrollHandle,
     reveal: bool,
@@ -432,7 +432,7 @@ impl WorkspaceStrip {
                 .reactive()
                 .observe(cx, |view, _, cx| view.reconcile(cx)),
             binding,
-            glass: MountedGlass::new(desktop.bar_style.clone(), cx),
+            glass: MountedGlassDecoration::new(desktop.bar_style.clone(), cx),
             desktop,
             model: Model::default(),
             scroll: ScrollHandle::new(),

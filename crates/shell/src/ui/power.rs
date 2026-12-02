@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use bkss_ui::effects::{GlassState, MountedGlass};
+use bkss_ui::effects::{GlassState, MountedGlassDecoration};
 use gpui::{
     Context, DisplayId, IntoElement, Render, Subscription, Window, div, prelude::*, px, rgb, rgba,
 };
@@ -22,7 +22,7 @@ enum Choice {
 pub struct PowerView {
     desktop: Rc<Desktop>,
     display: DisplayId,
-    glass: MountedGlass,
+    glass: MountedGlassDecoration,
     confirmation: Option<Choice>,
     _feedback_subscription: Subscription,
     _lifetime: PanelLifetime,
@@ -32,7 +32,7 @@ impl PowerView {
     pub fn new(desktop: Rc<Desktop>, display: DisplayId, cx: &mut Context<Self>) -> Self {
         Self {
             display,
-            glass: MountedGlass::new(desktop.power_style.clone(), cx),
+            glass: MountedGlassDecoration::new(desktop.power_style.clone(), cx),
             confirmation: None,
             _feedback_subscription: cx.observe(&desktop.feedback, |_, _, cx| cx.notify()),
             _lifetime: desktop.lifetime(Panel::Power, display),

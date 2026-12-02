@@ -6,7 +6,6 @@ pub mod shell;
 
 pub use animation::{AnimationError, SpringPreset, Transition};
 pub use bkss_core::DisplaySelection;
-pub use effects::Glass;
 pub use shell::{
     Anchor, Bar, BarAlignment, KeyboardInteractivity, Layer, Output, Overlay, Placement,
     ShellSurface, SurfaceConfigError, SurfaceHandle, Thickness,

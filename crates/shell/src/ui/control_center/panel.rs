@@ -6,7 +6,7 @@ use std::{
 
 use bkss_core::{RuntimeHandle, ShellError, SourceState};
 use bkss_integration::{AudioState, BacklightState, BluetoothState, WifiState};
-use bkss_ui::effects::{GlassState, MountedGlass};
+use bkss_ui::effects::{GlassState, MountedGlassDecoration};
 use gpui::{
     App, Context, DisplayId, Div, Entity, FocusHandle, FontWeight, IntoElement, Stateful,
     WeakEntity, Window, div, prelude::*, px, rgb, rgba,
@@ -42,7 +42,7 @@ pub(super) enum Page {
 pub(crate) struct ControlCenter {
     desktop: Rc<Desktop>,
     display: DisplayId,
-    glass: MountedGlass,
+    glass: MountedGlassDecoration,
     focus: FocusHandle,
     pub(super) focus_pending: bool,
     pub(super) page: Page,
@@ -82,7 +82,7 @@ impl ControlCenter {
                 page: Page::Overview,
                 motion: None,
                 error: None,
-                glass: MountedGlass::new(desktop.panel_style.clone(), cx),
+                glass: MountedGlassDecoration::new(desktop.panel_style.clone(), cx),
                 wifi: Live::observe(wifi, cx, |panel: &mut Self, state, cx| {
                     if let SourceState::Ready(state) = state {
                         panel.update_wifi(state, cx);

@@ -6,7 +6,7 @@ use std::{
 
 use bkss_core::{ReactiveSubscription, RuntimeHandle, ShellError};
 use bkss_integration::{TrayItem, TrayItemId, TrayMenuItem, TrayState, TrayToggleState};
-use bkss_ui::effects::{GlassState, MountedGlass};
+use bkss_ui::effects::{GlassState, MountedGlassDecoration};
 use gpui::{
     App, AppContext, Context, DisplayId, Entity, Image, ImageFormat, IntoElement, Render,
     Subscription, Window, div, prelude::*, px, rgb, rgba,
@@ -140,7 +140,7 @@ pub fn refresh_menu(item: &TrayItem, node: i32, feedback: &Entity<Feedback>, cx:
 pub struct TrayView {
     desktop: Rc<Desktop>,
     display: DisplayId,
-    glass: MountedGlass,
+    glass: MountedGlassDecoration,
     tray: Live<TrayState>,
     expanded: HashSet<i32>,
     _tray_subscription: ReactiveSubscription,
@@ -158,7 +158,7 @@ impl TrayView {
         let tray = runtime.mount(&desktop.services.tray, cx)?;
         let view = cx.new(|cx: &mut Context<Self>| Self {
             display,
-            glass: MountedGlass::new(desktop.panel_style.clone(), cx),
+            glass: MountedGlassDecoration::new(desktop.panel_style.clone(), cx),
             _tray_subscription: tray.reactive().observe(cx, |view, _, cx| {
                 view.sync_refresh_feedback(cx);
                 cx.notify();

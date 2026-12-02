@@ -5,7 +5,7 @@ use bkss_integration::{
     ActiveWorkspace, AudioState, BacklightState, BatteryState, BluetoothState, ClockState,
     HyprlandClient, TrayState, TrayStatus, Usage, WifiState, Workspace,
 };
-use bkss_ui::effects::{GlassElement, GlassState, MountedGlass};
+use bkss_ui::effects::{GlassDecoration, GlassState, MountedGlassDecoration};
 use gpui::{
     App, AppContext, Context, DisplayId, Entity, Image, ImageSource, IntoElement, MouseButton,
     Render, Subscription, Window, div, img, prelude::*, px, rgb, rgba,
@@ -29,7 +29,7 @@ use crate::sources::{GpuState, WeatherState, WeatherStatus};
 const BAR_VERTICAL_PADDING: f32 = 4.;
 const BAR_CONTROL_HEIGHT: f32 = theme::BAR_HEIGHT - 2. * BAR_VERTICAL_PADDING;
 
-fn bar_island(element: GlassElement) -> GlassElement {
+fn bar_island(element: GlassDecoration) -> GlassDecoration {
     element
         .h(px(theme::BAR_HEIGHT))
         .min_h(px(theme::BAR_HEIGHT))
@@ -50,7 +50,7 @@ fn bar_control(element: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> 
 pub struct TopBar {
     desktop: Rc<Desktop>,
     display: DisplayId,
-    glass: MountedGlass,
+    glass: MountedGlassDecoration,
     workspaces: Entity<WorkspaceStrip>,
     wifi: Live<WifiState>,
     bluetooth: Live<BluetoothState>,
@@ -77,7 +77,7 @@ impl TopBar {
         let workspaces = cx.new(|cx| WorkspaceStrip::new(desktop.clone(), hyprland, cx));
         Ok(cx.new(|cx| Self {
             display,
-            glass: MountedGlass::new(desktop.bar_style.clone(), cx),
+            glass: MountedGlassDecoration::new(desktop.bar_style.clone(), cx),
             workspaces,
             wifi: Live::new(wifi, cx),
             bluetooth: Live::new(bluetooth, cx),
@@ -470,7 +470,7 @@ fn gpu_usage(state: Option<GpuState>) -> String {
 pub struct BottomBar {
     desktop: Rc<Desktop>,
     display: DisplayId,
-    glass: MountedGlass,
+    glass: MountedGlassDecoration,
     clock: Live<ClockState>,
     cpu: Live<Usage>,
     gpu: Live<GpuState>,
@@ -503,7 +503,7 @@ impl BottomBar {
         let commands = desktop.command_listener(runtime, cx)?;
         Ok(cx.new(|cx: &mut Context<Self>| Self {
             display,
-            glass: MountedGlass::new(desktop.bar_style.clone(), cx),
+            glass: MountedGlassDecoration::new(desktop.bar_style.clone(), cx),
             clock: Live::new(clock, cx),
             cpu: Live::new(cpu, cx),
             gpu: Live::new(gpu, cx),
@@ -734,9 +734,9 @@ mod tests {
         assert_eq!(theme::BAR_HEIGHT, 40.);
         assert_eq!(BAR_CONTROL_HEIGHT, 32.);
         for mut island in [
-            bar_island(GlassElement::new()).px_2(),
-            bar_island(GlassElement::new()).px_4(),
-            bar_island(GlassElement::new()).px_4(),
+            bar_island(GlassDecoration::new()).px_2(),
+            bar_island(GlassDecoration::new()).px_4(),
+            bar_island(GlassDecoration::new()).px_4(),
         ] {
             let style = island.style();
             let height = Some(px(40.).into());

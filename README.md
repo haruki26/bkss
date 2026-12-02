@@ -38,9 +38,9 @@ UI 内で作る値には、初期値がすぐ利用できる `State<T>` を使�
 
 ### 3. Glass を内容に適用する
 
-`bkss_ui::Glass::new()` は新しい GPUI element で、`Styled` と `ParentElement` により角丸・padding・子要素等を合成できます。style を適用しただけでは内容を focusable/clickable にしません。
+`bkss_ui::effects::GlassDecoration::new()` は新しい GPUI element で、`Styled` と `ParentElement` により角丸・padding・子要素等を合成できます。style を適用しただけでは内容を focusable/clickable にしません。
 
-独自の装飾や reactive な style が必要な場合は、view が `bkss_ui::effects::MountedGlass` を保持し、render ごとに `element(state, cx)` で新しい element を生成します。`GlassStyle` で radius、opacity、tint、任意の border/rim、inner highlight/shadow を指定できます。opacity は Glass 装飾に適用し、子 content の不透明度には適用しません。tint の alpha と opacity は乗算されます。
+独自の装飾や reactive な style が必要な場合は、view が `bkss_ui::effects::MountedGlassDecoration` を保持し、render ごとに `element(state, cx)` で新しい element を生成します。`GlassStyle` で radius、opacity、tint、任意の border/rim、inner highlight/shadow を指定できます。opacity は Glass 装飾に適用し、子 content の不透明度には適用しません。tint の alpha と opacity は乗算されます。
 
 GPUI の container style と Glass 装飾の設定は別です。装飾自体の半径は `GlassStyle.radius` で指定し、container の角丸だけで装飾半径が置き換わるわけではありません。
 

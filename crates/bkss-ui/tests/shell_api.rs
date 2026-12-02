@@ -1,7 +1,8 @@
 use bkss_core::{Shell, ShellError, SurfaceInstanceHandle};
+use bkss_ui::effects::GlassDecoration;
 use bkss_ui::{
-    Anchor, Bar, DisplaySelection, Glass, KeyboardInteractivity, Layer, Overlay, Placement,
-    ShellSurface, Thickness, Transition,
+    Anchor, Bar, DisplaySelection, KeyboardInteractivity, Layer, Overlay, Placement, ShellSurface,
+    Thickness, Transition,
 };
 use gpui::{
     AppContext, Context, EmptyView, Render, TestAppContext, VisualTestContext, Window,
@@ -335,19 +336,24 @@ fn overlay_supports_fixed_native_size_anchors_and_protocol_minus_one_zone() {
 #[test]
 fn effects_mount_the_core_reactive_owner_and_compose_fresh_elements() {
     struct Owner {
-        glass: bkss_ui::effects::MountedGlass,
+        glass: bkss_ui::effects::MountedGlassDecoration,
     }
     let cx = TestAppContext::single();
     cx.update(|cx| {
         let owner = cx.new(|cx| Owner {
-            glass: bkss_ui::effects::MountedGlass::new(Default::default(), cx),
+            glass: bkss_ui::effects::MountedGlassDecoration::new(Default::default(), cx),
         });
         let glass = &owner.read(cx).glass;
         drop(glass.element(Default::default(), cx).p_4().child("First"));
         drop(glass.element(Default::default(), cx).p_4().child("Second"));
     });
-    drop(Glass::new().rounded_xl().p_4().child("Static content"));
-    drop(Glass::default().child("Another fresh element"));
+    drop(
+        GlassDecoration::new()
+            .rounded_xl()
+            .p_4()
+            .child("Static content"),
+    );
+    drop(GlassDecoration::default().child("Another fresh element"));
 }
 
 #[test]
@@ -356,7 +362,7 @@ fn fresh_static_glass_reuses_core_decoration_without_fading_its_children() {
     impl Render for Card {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             self.0.set(self.0.get() + 1);
-            Glass::new()
+            GlassDecoration::new()
                 .rounded_xl()
                 .w(px(100.))
                 .h(px(80.))

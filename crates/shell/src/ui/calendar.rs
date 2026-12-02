@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use bkss_core::{RuntimeHandle, ShellError};
 use bkss_integration::ClockState;
-use bkss_ui::effects::{GlassState, MountedGlass};
+use bkss_ui::effects::{GlassState, MountedGlassDecoration};
 use chrono::{Datelike, Local, NaiveDate};
 use gpui::{
     App, AppContext, Context, DisplayId, Div, Entity, IntoElement, Render, Window, div, prelude::*,
@@ -22,7 +22,7 @@ use super::{
 pub struct CalendarView {
     desktop: Rc<Desktop>,
     display: DisplayId,
-    glass: MountedGlass,
+    glass: MountedGlassDecoration,
     clock: Live<ClockState>,
     month: NaiveDate,
     selected: NaiveDate,
@@ -40,7 +40,7 @@ impl CalendarView {
         let today = Local::now().date_naive();
         Ok(cx.new(|cx| Self {
             display,
-            glass: MountedGlass::new(desktop.calendar_style.clone(), cx),
+            glass: MountedGlassDecoration::new(desktop.calendar_style.clone(), cx),
             clock: Live::new(clock, cx),
             month: current_month(),
             selected: today,

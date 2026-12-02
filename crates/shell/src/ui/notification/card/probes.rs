@@ -179,7 +179,7 @@ fn center_body_uses_its_fixed_width_and_matches_popup_line_budget() {
 struct PanelProbe {
     height: f32,
     limit: Size<Pixels>,
-    glass: bkss_ui::effects::MountedGlass,
+    glass: bkss_ui::effects::MountedGlassDecoration,
     panel: gpui::ScrollHandle,
     scroll: gpui::ScrollHandle,
 }
@@ -189,7 +189,7 @@ impl PanelProbe {
         Self {
             height,
             limit,
-            glass: bkss_ui::effects::MountedGlass::new(
+            glass: bkss_ui::effects::MountedGlassDecoration::new(
                 crate::ui::theme::glass_style(22.).unwrap(),
                 cx,
             ),

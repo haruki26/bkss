@@ -12,7 +12,7 @@ use bkss_core::{
     GlassBorder, GlassColor, GlassInnerEffect, GlassStyle, MountedBinding, Shell, ShellError,
     Source, SourceDescriptor, SourcePublisher, WeakRuntimeHandle,
 };
-use bkss_ui::effects::{GlassState, MountedGlass};
+use bkss_ui::effects::{GlassState, MountedGlassDecoration};
 use bkss_ui::{KeyboardInteractivity, Overlay, SpringPreset, SurfaceHandle, Transition};
 use gpui::{
     App, AppContext, Bounds, Context, DisplayId, Render, Task, Window, WindowBounds, WindowOptions,
@@ -283,7 +283,7 @@ struct Card {
     index: usize,
     serial: u64,
     _binding: MountedBinding<()>,
-    glass: MountedGlass,
+    glass: MountedGlassDecoration,
 }
 impl Drop for Card {
     fn drop(&mut self) {
@@ -406,7 +406,7 @@ fn run(seconds: u64) -> Result<(), ShellError> {
                         index,
                         serial,
                         _binding: binding,
-                        glass: MountedGlass::new(content_style.clone(), cx),
+                        glass: MountedGlassDecoration::new(content_style.clone(), cx),
                     }))
                 },
                 cx,

@@ -1,6 +1,6 @@
 use std::{collections::HashMap, rc::Rc};
 
-use bkss_ui::effects::MountedGlass;
+use bkss_ui::effects::MountedGlassDecoration;
 use gpui::{
     App, Context, DisplayId, Entity, IntoElement, Pixels, Render, Size, Subscription, Window,
 };
@@ -18,7 +18,7 @@ pub(in crate::ui) struct NotificationView {
     pub(super) feed: Entity<NotificationFeed>,
     pub(super) banners: bool,
     pub(super) group_expansion: HashMap<String, Rc<GroupExpansion>>,
-    pub(super) glass: MountedGlass,
+    pub(super) glass: MountedGlassDecoration,
     pub(super) panel_limit: Size<Pixels>,
     _feed_subscription: Subscription,
     _feedback_subscription: Subscription,
@@ -38,7 +38,7 @@ impl NotificationView {
             display,
             banners,
             group_expansion: HashMap::new(),
-            glass: MountedGlass::new(desktop.panel_style.clone(), cx),
+            glass: MountedGlassDecoration::new(desktop.panel_style.clone(), cx),
             panel_limit: window.viewport_size(),
             _feed_subscription: cx.observe(&feed, |_, _, cx| cx.notify()),
             _feedback_subscription: cx.observe(&desktop.feedback, |_, _, cx| cx.notify()),

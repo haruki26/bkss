@@ -11,7 +11,7 @@ use bkss_core::{
     GlassColor, GlassStyle, MountedBinding, ReactiveSubscription, Shell, ShellError, Source,
     SourceDescriptor, SourcePublisher, SourceState, WeakRuntimeHandle,
 };
-use bkss_ui::effects::{GlassState, MountedGlass};
+use bkss_ui::effects::{GlassState, MountedGlassDecoration};
 use bkss_ui::{KeyboardInteractivity, Overlay, Placement, SurfaceHandle};
 use gpui::{
     AnyWindowHandle, App, AppContext, Bounds, Context, DisplayId, Render, Subscription, Task,
@@ -343,7 +343,7 @@ struct Content {
     binding: MountedBinding<Items>,
     _subscription: ReactiveSubscription,
     _release: Subscription,
-    glass: MountedGlass,
+    glass: MountedGlassDecoration,
 }
 
 impl Render for Content {
@@ -433,7 +433,7 @@ fn run(args: Args) -> Result<(), ShellError> {
                             binding,
                             _subscription: subscription,
                             _release: release,
-                            glass: MountedGlass::new(content_style.clone(), cx),
+                            glass: MountedGlassDecoration::new(content_style.clone(), cx),
                         }
                     }))
                 },
