@@ -12,11 +12,13 @@ use crate::ui::{shared::row, theme::MUTED};
 use super::panel::{ControlCenter, caption, column};
 
 const TRACK_HEIGHT: f32 = 12.;
+const KEY_STEP: f32 = 0.05;
 
 #[derive(Clone)]
 pub(super) enum LevelTarget {
     Brightness(BacklightState, Backlight),
-    Volume(AudioControl),
+    OutputVolume(AudioControl),
+    InputVolume(AudioControl),
 }
 
 impl LevelTarget {
@@ -30,9 +32,14 @@ impl LevelTarget {
                 "明るさを変えられません",
                 cx,
             ),
-            Self::Volume(control) => {
+            Self::OutputVolume(control) => {
                 panel.dispatch(control.set_output_volume(level), "音量を変えられません", cx)
             }
+            Self::InputVolume(control) => panel.dispatch(
+                control.set_input_volume(level),
+                "マイクの入力音量を変えられません",
+                cx,
+            ),
         }
     }
 }
@@ -63,7 +70,11 @@ impl LevelSlider {
         target: Option<LevelTarget>,
         cx: &Context<ControlCenter>,
     ) -> Div {
-        let value = value.filter(|value| value.is_finite());
+        let input_volume = matches!(target, Some(LevelTarget::InputVolume(_)));
+        let value = slider_value(value, input_volume);
+        if value.is_none() {
+            self.reset();
+        }
         let mut slider = div()
             .id(label)
             .h(px(22.))
@@ -145,18 +156,18 @@ impl LevelSlider {
                         }
                     })
                     .on_key_down(move |event, _, cx| {
-                        let level = match event.keystroke.key.as_str() {
-                            "left" | "down" => value - 0.05,
-                            "right" | "up" => value + 0.05,
+                        let requested = match event.keystroke.key.as_str() {
+                            "left" | "down" => value - KEY_STEP,
+                            "right" | "up" => value + KEY_STEP,
                             "home" => 0.,
                             "end" => 1.,
                             _ => return,
                         };
                         cx.stop_propagation();
-                        if let Some(view) = view.upgrade() {
-                            view.update(cx, |panel, cx| {
-                                key_target.apply(level.clamp(0., 1.), panel, cx)
-                            });
+                        if let Some(level) = keyboard_change(value, requested, input_volume)
+                            && let Some(view) = view.upgrade()
+                        {
+                            view.update(cx, |panel, cx| key_target.apply(level, panel, cx));
                         }
                     });
             }
@@ -184,6 +195,22 @@ impl LevelSlider {
             )
             .child(slider)
     }
+}
+
+fn slider_value(value: Option<f32>, input_volume: bool) -> Option<f32> {
+    value.filter(|value| value.is_finite()).map(|value| {
+        if input_volume {
+            value.clamp(0., 1.)
+        } else {
+            value
+        }
+    })
+}
+
+fn keyboard_change(value: f32, requested: f32, input_volume: bool) -> Option<f32> {
+    let level = requested.clamp(0., 1.);
+    // An unchanged displayed input level can still be boosted at the backend.
+    (!input_volume || level != value).then_some(level)
 }
 
 fn track(level: f32, color: u32) -> Div {
@@ -248,6 +275,18 @@ mod tests {
     use crate::ui::theme::{ACCENT, BLUE, TEXT};
 
     use super::*;
+
+    #[test]
+    fn boosted_input_displays_at_max_without_writing_on_a_boundary_key() {
+        let value = slider_value(Some(1.2), true).expect("finite input level");
+        assert_eq!(value, 1.);
+        assert_eq!(keyboard_change(value, value + KEY_STEP, true), None);
+        assert_eq!(keyboard_change(value, 1., true), None);
+        assert_eq!(keyboard_change(value, value - KEY_STEP, true), Some(0.95));
+
+        assert_eq!(slider_value(Some(1.2), false), Some(1.2));
+        assert_eq!(keyboard_change(1., 1. + KEY_STEP, false), Some(1.));
+    }
 
     #[gpui::test]
     fn adjustment_track_has_a_flat_fill_edge_and_a_contained_full_height_thumb(

@@ -29,7 +29,7 @@ use super::{
 };
 
 pub(crate) const CONTROL_WIDTH: f32 = 396.;
-pub(crate) const CONTROL_HEIGHT: f32 = 394.;
+pub(crate) const CONTROL_HEIGHT: f32 = 420.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
@@ -68,7 +68,8 @@ pub(crate) struct ControlCenter {
     backlight: Live<BacklightState>,
     audio: Live<AudioState>,
     brightness: LevelSlider,
-    volume: LevelSlider,
+    speaker_volume: LevelSlider,
+    mic_volume: LevelSlider,
     pub(super) wifi_control: WifiControl,
     pub(super) bluetooth_control: BluetoothControl,
     bluetooth_pending_power: Option<bool>,
@@ -110,7 +111,8 @@ impl ControlCenter {
                 backlight: Live::new(backlight, cx),
                 audio: Live::new(audio, cx),
                 brightness: LevelSlider::new(cx),
-                volume: LevelSlider::new(cx),
+                speaker_volume: LevelSlider::new(cx),
+                mic_volume: LevelSlider::new(cx),
                 wifi_control: WifiControl::default(),
                 bluetooth_control: BluetoothControl::default(),
                 bluetooth_pending_power: None,
@@ -125,7 +127,8 @@ impl ControlCenter {
         self.leave_wireless(cx);
         self.wifi_control.stop_listener();
         self.brightness.reset();
-        self.volume.reset();
+        self.speaker_volume.reset();
+        self.mic_volume.reset();
         self.motion = None;
         self.error = None;
         self.focus_pending = false;
@@ -145,7 +148,8 @@ impl ControlCenter {
         }
         self.leave_wireless(cx);
         self.brightness.reset();
-        self.volume.reset();
+        self.speaker_volume.reset();
+        self.mic_volume.reset();
         self.motion = Some((self.page, Instant::now()));
         self.page = page;
         self.error = None;
@@ -349,9 +353,8 @@ impl ControlCenter {
             .and_then(|state| state.devices.iter().find(|device| device.maximum > 0));
         let brightness_level = display_brightness
             .map(|device| (device.brightness as f64 / device.maximum as f64) as f32);
-        let speaker_volume = sink
-            .filter(|device| !device.volume.is_empty())
-            .map(|device| device.volume.iter().sum::<f32>() / device.volume.len() as f32);
+        let speaker_volume = sink.and_then(device_volume);
+        let mic_volume = source.and_then(device_volume);
         let (mut bluetooth_status, bluetooth_icon, bluetooth_color) =
             bluetooth_summary(bluetooth.as_ref());
         if let Some(powered) = self.bluetooth_pending_power {
@@ -480,20 +483,18 @@ impl ControlCenter {
                                 },
                                 |row| row.child(disc(speaker_icon, MUTED, false)),
                             )
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    self.volume.element(
-                                        "スピーカー",
-                                        speaker_volume,
-                                        active,
-                                        BLUE,
-                                        audio.as_ref().map(|audio| {
-                                            LevelTarget::Volume(audio.control.clone())
-                                        }),
-                                        cx,
-                                    ),
+                            .child(div().flex_1().min_w_0().child(
+                                self.speaker_volume.element(
+                                    "スピーカー",
+                                    speaker_volume,
+                                    active,
+                                    BLUE,
+                                    audio.as_ref().map(|audio| {
+                                        LevelTarget::OutputVolume(audio.control.clone())
+                                    }),
+                                    cx,
                                 ),
-                            ),
+                            )),
                     )
                     .child(audio_picker(AudioDirection::Output, audio_name, active, cx)),
             )
@@ -532,8 +533,18 @@ impl ControlCenter {
                                 },
                                 |row| row.child(disc(mic_icon, MUTED, false)),
                             )
-                            .child(div().font_weight(FontWeight::BOLD).child("マイク"))
-                            .when(mic_muted, |row| row.child(caption("ミュート中"))),
+                            .child(div().flex_1().min_w_0().child(
+                                self.mic_volume.element(
+                                    "マイク",
+                                    mic_volume,
+                                    active,
+                                    SECONDARY,
+                                    audio.as_ref().map(|audio| {
+                                        LevelTarget::InputVolume(audio.control.clone())
+                                    }),
+                                    cx,
+                                ),
+                            )),
                     )
                     .child(audio_picker(AudioDirection::Input, mic_name, active, cx)),
             )
@@ -713,6 +724,11 @@ async fn set_adapter_power(
         success &= set_powered(adapter.path.as_str(), powered).await;
     }
     success
+}
+
+fn device_volume(device: &AudioDeviceState) -> Option<f32> {
+    let channels = &device.volume;
+    (!channels.is_empty()).then(|| channels.iter().sum::<f32>() / channels.len() as f32)
 }
 
 fn audio_picker(
@@ -957,6 +973,22 @@ mod tests {
             .iter_mut()
             .for_each(|adapter| adapter.powered = false);
         check(&state, true, &["/hci0", "/hci1", "/hci2"]);
+    }
+
+    #[test]
+    fn device_volume_averages_channels_and_distinguishes_silence_from_missing_volume() {
+        let mut device = AudioDeviceState {
+            name: "mic".into(),
+            description: "Microphone".into(),
+            volume: vec![],
+            muted: false,
+        };
+        assert_eq!(device_volume(&device), None);
+        device.volume = vec![0.];
+        assert_eq!(device_volume(&device), Some(0.));
+        device.volume = vec![0.25, 0.75];
+        device.muted = true;
+        assert_eq!(device_volume(&device), Some(0.5));
     }
 
     #[gpui::test]

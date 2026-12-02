@@ -146,7 +146,14 @@ impl Render for TopBar {
                 } else {
                     Icon::MicOn
                 };
-                audio = audio.child(icon.render(if source.muted { MUTED } else { ACCENT }, 18.));
+                audio = audio.child(
+                    row()
+                        .gap_1()
+                        .child(icon.render(if source.muted { MUTED } else { ACCENT }, 18.))
+                        .when_some(mic_volume_percent(&source.volume), |view, percent| {
+                            view.child(label(percent).text_color(rgb(MUTED)))
+                        }),
+                );
             }
         }
 
@@ -310,6 +317,15 @@ impl Render for TopBar {
             )
             .child(right)
     }
+}
+
+fn mic_volume_percent(channels: &[f32]) -> Option<String> {
+    if channels.is_empty() {
+        return None;
+    }
+    let mean = channels.iter().sum::<f32>() / channels.len() as f32;
+    mean.is_finite()
+        .then(|| format!("{:.0}%", mean.clamp(0., 1.) * 100.))
 }
 
 fn main_tray_icon_sources(
@@ -670,6 +686,19 @@ mod tests {
     use super::*;
     use crate::sources::{Gpu, GpuMetrics, GpuSupport, WeatherCondition};
     use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, point, size};
+
+    #[test]
+    fn mic_volume_percent_averages_channels_and_distinguishes_zero_from_unavailable() {
+        for (channels, expected) in [
+            (&[][..], None),
+            (&[0.][..], Some("0%")),
+            (&[0.25, 0.75][..], Some("50%")),
+            (&[1.5, 0.7][..], Some("100%")),
+            (&[0.5, f32::NAN][..], None),
+        ] {
+            assert_eq!(mic_volume_percent(channels).as_deref(), expected);
+        }
+    }
 
     #[test]
     fn bar_islands_match_workspace_height_and_fit_their_controls() {
