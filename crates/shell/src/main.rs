@@ -1,6 +1,5 @@
 mod actions;
 mod calendar_model;
-mod notification_model;
 mod services;
 mod settings;
 mod sources;

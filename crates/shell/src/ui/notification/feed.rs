@@ -10,8 +10,6 @@ use bkss_integration::{Notification, NotificationsState};
 use chrono::{DateTime, Local};
 use gpui::{App, AppContext, Context, DisplayId, Entity, Task};
 
-use crate::notification_model::active_notifications;
-
 use super::super::{
     banner_stack::{BannerPhase, BannerStack},
     desktop::{Desktop, Panel},
@@ -75,16 +73,7 @@ impl NotificationFeed {
 
     pub(in crate::ui) fn notifications(&self, cx: &App) -> Vec<Notification> {
         self.state(cx)
-            .map(|state| {
-                let mut notifications: Vec<_> = active_notifications(&state.notifications)
-                    .into_iter()
-                    .cloned()
-                    .collect();
-                notifications.sort_by_key(|notification| {
-                    std::cmp::Reverse(self.received.get(&notification.id).map(|(_, order)| *order))
-                });
-                notifications
-            })
+            .map(|state| sort_notifications(state.notifications, &self.received))
             .unwrap_or_default()
     }
 
@@ -260,6 +249,83 @@ impl NotificationFeed {
             } else {
                 desktop.show(Panel::Banners, self.display, cx);
             }
+        }
+    }
+}
+
+fn sort_notifications(
+    mut notifications: Vec<Notification>,
+    received: &HashMap<u32, (DateTime<Local>, Instant)>,
+) -> Vec<Notification> {
+    notifications.sort_by_key(|notification| {
+        (
+            std::cmp::Reverse(received.get(&notification.id).map(|(_, order)| *order)),
+            std::cmp::Reverse(notification.id),
+        )
+    });
+    notifications
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sorts_received_time_then_id_and_puts_missing_times_last() {
+        let now = Instant::now();
+        let received = [
+            (3, now),
+            (7, now),
+            (2, now + Duration::from_secs(1)),
+            (5, now + Duration::from_secs(1)),
+        ]
+        .into_iter()
+        .map(|(id, instant)| (id, (Local::now(), instant)))
+        .collect();
+        let notifications = sort_notifications(
+            [3, 7, 2, 5, 1, 9].into_iter().map(notification).collect(),
+            &received,
+        );
+
+        assert_eq!(
+            notifications
+                .iter()
+                .map(|notification| notification.id)
+                .collect::<Vec<_>>(),
+            [5, 2, 7, 3, 9, 1]
+        );
+    }
+
+    #[test]
+    fn preserves_input_order_for_equal_keys() {
+        let now = Instant::now();
+        let received = HashMap::from([(4, (Local::now(), now))]);
+        let notifications = sort_notifications(
+            [notification(4), notification(4)]
+                .into_iter()
+                .enumerate()
+                .map(|(index, mut notification)| {
+                    notification.summary = index.to_string();
+                    notification
+                })
+                .collect(),
+            &received,
+        );
+
+        assert_eq!(notifications[0].summary, "0");
+        assert_eq!(notifications[1].summary, "1");
+    }
+
+    fn notification(id: u32) -> Notification {
+        Notification {
+            id,
+            app_name: "app".into(),
+            app_icon: String::new(),
+            summary: String::new(),
+            body: String::new(),
+            actions: Vec::new(),
+            urgency: None,
+            resident: false,
         }
     }
 }
