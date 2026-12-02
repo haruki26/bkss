@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+use crate::settings::{self, Settings};
 use crate::sources::{GpuSource, WeatherSource};
 use bkss_core::SourceDescriptor;
 use bkss_integration::{
@@ -76,7 +77,16 @@ impl Services {
                 Duration::ZERO,
             ),
             power_menu_requests: CommandIpc::new(&runtime_dir, POWERMENU_SOCKET, ["toggle"])?,
-            weather: WeatherSource::new(),
+            weather: {
+                let settings = Settings::load();
+                let settings_error = settings.error.is_some();
+                let key = if settings_error {
+                    None
+                } else {
+                    settings::weather_api_key(settings.weather_api_key.as_ref())
+                };
+                WeatherSource::new(key, settings_error)
+            },
         })
     }
 }

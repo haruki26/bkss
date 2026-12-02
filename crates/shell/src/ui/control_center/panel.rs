@@ -13,9 +13,8 @@ use gpui::{
 };
 
 use crate::ui::{
-    bars::volume_glyph,
     desktop::{Desktop, Panel, PanelLifetime},
-    icons::Icon,
+    icons::{self, Icon},
     live::Live,
     shared::{button, button_with_hover, row},
     theme::{ACCENT, BLUE, DANGER, FONT, MUTED, PRIMARY, SECONDARY, TEXT},
@@ -321,7 +320,7 @@ impl ControlCenter {
                 .child(audio_name.to_owned()),
         )
         .child(Icon::Right.render(MUTED, 14.));
-        let speaker_icon = volume_glyph(speaker_volume.unwrap_or_default(), muted);
+        let speaker_icon = icons::volume_glyph(speaker_volume.unwrap_or_default(), muted);
         let mic_icon = if mic_muted { Icon::MicOff } else { Icon::MicOn };
         column()
             .gap(px(8.))

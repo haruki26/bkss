@@ -5,7 +5,7 @@ use std::{
 };
 
 use bkss_core::{MountedBinding, ReactiveSubscription, SourceState};
-use bkss_integration::{ActiveWorkspace, HyprlandClient, HyprlandState};
+use bkss_integration::{ActiveWorkspace, HyprlandClient, HyprlandState, Workspace};
 use bkss_ui::effects::{GlassState, MountedGlassDecoration};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, IntoElement, Render, ScrollHandle,
@@ -14,11 +14,38 @@ use gpui::{
 };
 
 use super::{
-    bars::{client_is_on_workspace, ordered_workspaces, workspace_is_active, workspace_target},
     desktop::Desktop,
     shared::{button_with_hover, muted},
     theme,
 };
+
+fn ordered_workspaces(workspaces: &[Workspace]) -> Vec<&Workspace> {
+    let mut ordered: Vec<_> = workspaces.iter().collect();
+    ordered.sort_by(|left, right| {
+        (left.id.is_none(), left.id, &left.name, &left.address).cmp(&(
+            right.id.is_none(),
+            right.id,
+            &right.name,
+            &right.address,
+        ))
+    });
+    ordered
+}
+
+fn workspace_is_active(workspace: &Workspace, active: Option<&ActiveWorkspace>) -> bool {
+    matches!(active, Some(ActiveWorkspace::Normal(active)) if active.address == workspace.address)
+}
+
+fn client_is_on_workspace(client: &HyprlandClient, workspace: &Workspace) -> bool {
+    client.workspace_address.as_deref() == Some(workspace.address.as_str())
+}
+
+fn workspace_target(workspace: &Workspace) -> String {
+    match workspace.id {
+        Some(id) => id.to_string(),
+        None => format!("name:{}", workspace.name),
+    }
+}
 
 const ICON_SIZE: f32 = 18.;
 const ICON_CELL: f32 = 24.;
@@ -904,6 +931,14 @@ mod tests {
         }
     }
 
+    fn named_workspace(address: &str, id: Option<i64>, name: &str) -> Workspace {
+        Workspace {
+            address: address.into(),
+            id,
+            name: name.into(),
+        }
+    }
+
     fn client(address: &str, workspace: Option<&str>) -> HyprlandClient {
         HyprlandClient {
             address: address.into(),
@@ -950,6 +985,79 @@ mod tests {
                 title.presence.value = 1.;
             }
         }
+    }
+
+    #[test]
+    fn workspace_order_membership_active_state_and_switch_targets_are_owned_here() {
+        let workspaces = [
+            named_workspace("beta", None, "Beta"),
+            named_workspace("ten", Some(10), "10"),
+            named_workspace("alpha-z", None, "Alpha"),
+            named_workspace("two", Some(2), "renamed"),
+            named_workspace("alpha-a", None, "Alpha"),
+        ];
+        let ordered = ordered_workspaces(&workspaces);
+        assert_eq!(
+            ordered
+                .iter()
+                .map(|workspace| workspace.address.as_str())
+                .collect::<Vec<_>>(),
+            ["two", "ten", "alpha-a", "alpha-z", "beta"],
+        );
+        assert_eq!(ordered[0].name, "renamed");
+        assert_eq!(ordered[2].id, None);
+
+        let first = named_workspace("first", None, "Alpha");
+        let second = named_workspace("second", None, "Beta");
+        let active = ActiveWorkspace::Normal(first.clone());
+        assert!(workspace_is_active(&first, Some(&active)));
+        assert!(!workspace_is_active(&second, Some(&active)));
+        assert!(!workspace_is_active(&first, None));
+        let special = ActiveWorkspace::Special(SpecialWorkspace {
+            address: first.address.clone(),
+            name: "scratchpad".into(),
+        });
+        assert!(!workspace_is_active(&first, Some(&special)));
+        assert!(!workspace_is_active(&second, Some(&special)));
+        let numbered = named_workspace("old-address", Some(2), "2");
+        let replaced = ActiveWorkspace::Normal(named_workspace("new-address", Some(2), "2"));
+        assert!(!workspace_is_active(&numbered, Some(&replaced)));
+
+        assert_eq!(
+            workspace_target(&named_workspace("two", Some(2), "renamed")),
+            "2"
+        );
+        assert_eq!(
+            workspace_target(&named_workspace("chat", None, "chat")),
+            "name:chat"
+        );
+        assert_eq!(
+            workspace_target(&named_workspace("named-two", None, "2")),
+            "name:2"
+        );
+        assert_eq!(
+            workspace_target(&named_workspace("literal-name", None, "name:chat")),
+            "name:name:chat",
+        );
+    }
+
+    #[test]
+    fn workspace_badges_use_only_clients_with_the_same_workspace_address() {
+        let normal = named_workspace("normal", Some(1), "1");
+        let clients = [
+            client("a", Some("normal")),
+            client("d", Some("normal")),
+            client("b", Some("special")),
+            client("c", None),
+        ];
+        assert_eq!(
+            clients
+                .iter()
+                .filter(|client| client_is_on_workspace(client, &normal))
+                .map(|client| client.address.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "d"]
+        );
     }
 
     fn normal_target(model: &Model, address: &str) -> Option<String> {

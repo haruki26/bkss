@@ -126,6 +126,29 @@ pub fn icon(kind: Icon) -> GlyphIcon {
     }
 }
 
+pub(super) fn wifi_glyph(strength: Option<u8>) -> Icon {
+    match strength {
+        None => Icon::WifiOff,
+        Some(80..) => Icon::Wifi1,
+        Some(60..) => Icon::Wifi2,
+        Some(40..) => Icon::Wifi3,
+        Some(20..) => Icon::Wifi4,
+        Some(_) => Icon::Wifi5,
+    }
+}
+
+pub(super) fn volume_glyph(volume: f32, muted: bool) -> Icon {
+    if muted {
+        Icon::VolumeOff
+    } else if volume >= 0.66 {
+        Icon::VolumeLow
+    } else if volume >= 0.33 {
+        Icon::VolumeMedium
+    } else {
+        Icon::VolumeHigh
+    }
+}
+
 #[derive(IntoElement)]
 pub struct GlyphIcon {
     glyph: &'static str,
@@ -169,5 +192,21 @@ mod tests {
         assert_eq!(gpu.glyph, "\u{f08ae}");
         assert_eq!(gpu.size, px(14.));
         assert_eq!(gpu.color, ACCENT);
+    }
+
+    #[test]
+    fn wifi_and_volume_glyphs_keep_existing_thresholds() {
+        assert_eq!(wifi_glyph(None), Icon::WifiOff);
+        assert_eq!(wifi_glyph(Some(80)), Icon::Wifi1);
+        assert_eq!(wifi_glyph(Some(60)), Icon::Wifi2);
+        assert_eq!(wifi_glyph(Some(40)), Icon::Wifi3);
+        assert_eq!(wifi_glyph(Some(20)), Icon::Wifi4);
+        assert_eq!(wifi_glyph(Some(19)), Icon::Wifi5);
+        assert_eq!(volume_glyph(0.32, false), Icon::VolumeHigh);
+        assert_eq!(volume_glyph(0.33, false), Icon::VolumeMedium);
+        assert_eq!(volume_glyph(0.65, false), Icon::VolumeMedium);
+        assert_eq!(volume_glyph(0.66, false), Icon::VolumeLow);
+        assert_eq!(volume_glyph(1.25, false), Icon::VolumeLow);
+        assert_eq!(volume_glyph(1.25, true), Icon::VolumeOff);
     }
 }

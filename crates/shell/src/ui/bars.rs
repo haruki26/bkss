@@ -2,8 +2,8 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use bkss_core::{RuntimeHandle, ShellError};
 use bkss_integration::{
-    ActiveWorkspace, AudioState, BacklightState, BatteryState, BluetoothState, ClockState,
-    HyprlandClient, TrayState, TrayStatus, Usage, WifiState, Workspace,
+    AudioState, BacklightState, BatteryState, BluetoothState, ClockState, TrayState, TrayStatus,
+    Usage, WifiState,
 };
 use bkss_ui::effects::{GlassDecoration, GlassState, MountedGlassDecoration};
 use gpui::{
@@ -21,7 +21,7 @@ use super::{
     shared::{button, divider, label, row},
     theme::{self, ACCENT, DATA_FONT, FONT, MUTED, TEXT},
     tray::tray_image,
-    weather::weather_icon,
+    weather::{self, weather_icon},
     workspace_strip::WorkspaceStrip,
 };
 use crate::sources::{GpuState, WeatherState, WeatherStatus};
@@ -132,7 +132,7 @@ impl Render for TopBar {
                     row()
                         .gap_1()
                         .child(
-                            volume_glyph(mean, muted)
+                            icons::volume_glyph(mean, muted)
                                 .render(if muted { MUTED } else { ACCENT }, 24.),
                         )
                         .when(mean > 0., |view| {
@@ -225,7 +225,7 @@ impl Render for TopBar {
             }
         }
 
-        let wifi_icon = wifi_glyph(strength);
+        let wifi_icon = icons::wifi_glyph(strength);
         let bluetooth_icon = if bluetooth_on {
             Icon::BluetoothOn
         } else {
@@ -322,57 +322,6 @@ fn main_tray_icon_sources(
     }
 }
 
-pub(super) fn ordered_workspaces(workspaces: &[Workspace]) -> Vec<&Workspace> {
-    let mut ordered: Vec<_> = workspaces.iter().collect();
-    ordered.sort_by(|left, right| {
-        (left.id.is_none(), left.id, &left.name, &left.address).cmp(&(
-            right.id.is_none(),
-            right.id,
-            &right.name,
-            &right.address,
-        ))
-    });
-    ordered
-}
-
-pub(super) fn workspace_is_active(workspace: &Workspace, active: Option<&ActiveWorkspace>) -> bool {
-    matches!(active, Some(ActiveWorkspace::Normal(active)) if active.address == workspace.address)
-}
-
-pub(super) fn client_is_on_workspace(client: &HyprlandClient, workspace: &Workspace) -> bool {
-    client.workspace_address.as_deref() == Some(workspace.address.as_str())
-}
-
-pub(super) fn workspace_target(workspace: &Workspace) -> String {
-    match workspace.id {
-        Some(id) => id.to_string(),
-        None => format!("name:{}", workspace.name),
-    }
-}
-
-pub(super) fn wifi_glyph(strength: Option<u8>) -> Icon {
-    match strength {
-        None => Icon::WifiOff,
-        Some(80..) => Icon::Wifi1,
-        Some(60..) => Icon::Wifi2,
-        Some(40..) => Icon::Wifi3,
-        Some(20..) => Icon::Wifi4,
-        Some(_) => Icon::Wifi5,
-    }
-}
-
-pub(super) fn volume_glyph(volume: f32, muted: bool) -> Icon {
-    if muted {
-        Icon::VolumeOff
-    } else if volume >= 0.66 {
-        Icon::VolumeLow
-    } else if volume >= 0.33 {
-        Icon::VolumeMedium
-    } else {
-        Icon::VolumeHigh
-    }
-}
-
 fn battery_glyph(percentage: f64, charging: bool) -> Icon {
     if charging {
         Icon::BatteryCharging
@@ -418,7 +367,9 @@ fn weather_text(weather: &WeatherState) -> String {
         WeatherStatus::Loading => "…".into(),
         WeatherStatus::NotConfigured => "--".into(),
         WeatherStatus::Error => "ERR".into(),
-        WeatherStatus::Ready => weather.temperature.clone(),
+        WeatherStatus::Ready => {
+            weather::format_temperature(weather.temperature_c).unwrap_or_else(|| "—".into())
+        }
     }
 }
 
@@ -718,16 +669,7 @@ mod tests {
 
     use super::*;
     use crate::sources::{Gpu, GpuMetrics, GpuSupport, WeatherCondition};
-    use bkss_integration::SpecialWorkspace;
     use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, point, size};
-
-    fn workspace(address: &str, id: Option<i64>, name: &str) -> Workspace {
-        Workspace {
-            address: address.into(),
-            id,
-            name: name.into(),
-        }
-    }
 
     #[test]
     fn bar_islands_match_workspace_height_and_fit_their_controls() {
@@ -800,14 +742,14 @@ mod tests {
     #[test]
     fn weather_button_preserves_ready_loading_missing_and_error_states() {
         for (status, expected) in [
-            (WeatherStatus::Ready, "14°C"),
+            (WeatherStatus::Ready, "14℃"),
             (WeatherStatus::Loading, "…"),
             (WeatherStatus::NotConfigured, "--"),
             (WeatherStatus::Error, "ERR"),
         ] {
             let weather = WeatherState {
                 condition: WeatherCondition::CloudyDay,
-                temperature: "14°C".into(),
+                temperature_c: Some(14.),
                 status,
                 ..WeatherState::default()
             };
@@ -815,6 +757,13 @@ mod tests {
             let mut button = weather_button(&weather, false, |_, _| {});
             assert_eq!(button.style().size.height, Some(px(32.).into()));
         }
+        assert_eq!(
+            weather_text(&WeatherState {
+                status: WeatherStatus::Ready,
+                ..WeatherState::default()
+            }),
+            "—"
+        );
     }
 
     #[test]
@@ -853,63 +802,12 @@ mod tests {
     }
 
     #[test]
-    fn ags_status_glyphs_follow_the_original_thresholds() {
-        assert_eq!(wifi_glyph(None), Icon::WifiOff);
-        assert_eq!(wifi_glyph(Some(80)), Icon::Wifi1);
-        assert_eq!(wifi_glyph(Some(60)), Icon::Wifi2);
-        assert_eq!(wifi_glyph(Some(40)), Icon::Wifi3);
-        assert_eq!(wifi_glyph(Some(20)), Icon::Wifi4);
-        assert_eq!(wifi_glyph(Some(19)), Icon::Wifi5);
+    fn battery_glyphs_follow_the_original_thresholds() {
         assert_eq!(battery_glyph(10., true), Icon::BatteryCharging);
         assert_eq!(battery_glyph(75., false), Icon::BatteryHigh);
         assert_eq!(battery_glyph(50., false), Icon::BatteryMedium);
         assert_eq!(battery_glyph(25., false), Icon::BatteryLow);
         assert_eq!(battery_glyph(24., false), Icon::BatteryVeryLow);
-    }
-
-    #[test]
-    fn volume_glyph_uses_the_sliders_100_percent_fallback_scale() {
-        assert_eq!(volume_glyph(0.32, false), Icon::VolumeHigh);
-        assert_eq!(volume_glyph(0.33, false), Icon::VolumeMedium);
-        assert_eq!(volume_glyph(0.65, false), Icon::VolumeMedium);
-        assert_eq!(volume_glyph(0.66, false), Icon::VolumeLow);
-        assert_eq!(volume_glyph(1.25, false), Icon::VolumeLow);
-        assert_eq!(volume_glyph(1.25, true), Icon::VolumeOff);
-    }
-
-    #[test]
-    fn workspace_badges_use_only_clients_with_the_same_workspace_address() {
-        let normal = workspace("normal", Some(1), "1");
-        let clients = [
-            HyprlandClient {
-                address: "a".into(),
-                class: "app-a".into(),
-                workspace_address: Some("normal".into()),
-            },
-            HyprlandClient {
-                address: "d".into(),
-                class: "app-a".into(),
-                workspace_address: Some("normal".into()),
-            },
-            HyprlandClient {
-                address: "b".into(),
-                class: "app-a".into(),
-                workspace_address: Some("special".into()),
-            },
-            HyprlandClient {
-                address: "c".into(),
-                class: "app-a".into(),
-                workspace_address: None,
-            },
-        ];
-        assert_eq!(
-            clients
-                .iter()
-                .filter(|client| client_is_on_workspace(client, &normal))
-                .map(|client| client.address.as_str())
-                .collect::<Vec<_>>(),
-            ["a", "d"]
-        );
     }
 
     #[test]
@@ -944,64 +842,5 @@ mod tests {
         let (source, fallback) = main_tray_icon_sources(None, None);
         assert!(source.is_none());
         assert!(fallback.is_none());
-    }
-
-    #[test]
-    fn normal_workspaces_sort_numbered_then_named_without_inventing_ids() {
-        let workspaces = [
-            workspace("beta", None, "Beta"),
-            workspace("ten", Some(10), "10"),
-            workspace("alpha-z", None, "Alpha"),
-            workspace("two", Some(2), "renamed"),
-            workspace("alpha-a", None, "Alpha"),
-        ];
-        let ordered = ordered_workspaces(&workspaces);
-        assert_eq!(
-            ordered
-                .iter()
-                .map(|workspace| workspace.address.as_str())
-                .collect::<Vec<_>>(),
-            ["two", "ten", "alpha-a", "alpha-z", "beta"],
-        );
-        assert_eq!(ordered[0].name, "renamed");
-        assert_eq!(ordered[2].id, None);
-    }
-
-    #[test]
-    fn only_an_active_normal_with_the_same_address_is_selected() {
-        let first = workspace("first", None, "Alpha");
-        let second = workspace("second", None, "Beta");
-        let active = ActiveWorkspace::Normal(first.clone());
-        assert!(workspace_is_active(&first, Some(&active)));
-        assert!(!workspace_is_active(&second, Some(&active)));
-        assert!(!workspace_is_active(&first, None));
-
-        let special = ActiveWorkspace::Special(SpecialWorkspace {
-            address: first.address.clone(),
-            name: "scratchpad".into(),
-        });
-        assert!(!workspace_is_active(&first, Some(&special)));
-        assert!(!workspace_is_active(&second, Some(&special)));
-
-        let numbered = workspace("old-address", Some(2), "2");
-        let replaced = ActiveWorkspace::Normal(workspace("new-address", Some(2), "2"));
-        assert!(!workspace_is_active(&numbered, Some(&replaced)));
-    }
-
-    #[test]
-    fn switch_targets_distinguish_numbered_and_named_normals() {
-        assert_eq!(workspace_target(&workspace("two", Some(2), "renamed")), "2");
-        assert_eq!(
-            workspace_target(&workspace("chat", None, "chat")),
-            "name:chat"
-        );
-        assert_eq!(
-            workspace_target(&workspace("named-two", None, "2")),
-            "name:2"
-        );
-        assert_eq!(
-            workspace_target(&workspace("literal-name", None, "name:chat")),
-            "name:name:chat",
-        );
     }
 }

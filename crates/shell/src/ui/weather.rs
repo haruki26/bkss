@@ -129,9 +129,7 @@ fn current_weather(weather: &WeatherState, details: Option<&WeatherDetails>) -> 
         .and_then(|details| details.description.as_deref())
         .and_then(nonblank)
         .unwrap_or_else(|| condition_label(weather.condition));
-    let temperature = nonblank(&weather.temperature)
-        .filter(|value| !matches!(*value, "--" | "—"))
-        .unwrap_or("—");
+    let temperature = format_temperature(weather.temperature_c).unwrap_or_else(|| "—".to_owned());
 
     div()
         .flex()
@@ -152,7 +150,7 @@ fn current_weather(weather: &WeatherState, details: Option<&WeatherDetails>) -> 
                 .flex_col()
                 .gap_1()
                 .child(
-                    label(temperature.to_owned())
+                    label(temperature)
                         .font_family(DATA_FONT)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(32.))
@@ -161,6 +159,10 @@ fn current_weather(weather: &WeatherState, details: Option<&WeatherDetails>) -> 
                 )
                 .child(muted(description.to_owned())),
         )
+}
+
+pub(super) fn format_temperature(temperature_c: Option<f64>) -> Option<String> {
+    temperature_c.map(|temperature| format!("{}℃", temperature.round() as i32))
 }
 
 fn weather_metrics(details: &WeatherDetails) -> Option<Div> {
@@ -253,7 +255,7 @@ mod tests {
         let mut cx = TestAppContext::single();
         let cx = cx.add_empty_window();
         let weather = WeatherState {
-            temperature: "-12℃".into(),
+            temperature_c: Some(-12.),
             condition: WeatherCondition::RainDay,
             ..WeatherState::default()
         };
@@ -347,6 +349,14 @@ mod tests {
         ] {
             assert_eq!(administrative_name(prefecture, city).as_deref(), expected);
         }
+    }
+
+    #[test]
+    fn temperatures_keep_legacy_units_and_rounding() {
+        assert_eq!(format_temperature(Some(-12.5)).as_deref(), Some("-13℃"));
+        assert_eq!(format_temperature(Some(-12.4)).as_deref(), Some("-12℃"));
+        assert_eq!(format_temperature(Some(0.4)).as_deref(), Some("0℃"));
+        assert_eq!(format_temperature(None), None);
     }
 
     #[test]

@@ -6,8 +6,7 @@ use bkss_integration::{
 use gpui::{Context, Div, ElementId, Task, div, prelude::*, px, rgba};
 
 use crate::ui::{
-    bars::wifi_glyph,
-    icons::Icon,
+    icons::{Icon, wifi_glyph},
     shared::row,
     theme::{MUTED, SECONDARY},
 };

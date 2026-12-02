@@ -15,14 +15,12 @@ use bkss_integration::{
 use gpui::App;
 use serde::Deserialize;
 
-use crate::settings::{self, Settings};
-
 const UPDATE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WeatherState {
     pub condition: WeatherCondition,
-    pub temperature: String,
+    pub temperature_c: Option<f64>,
     pub status: WeatherStatus,
     pub location: Option<WeatherLocation>,
     pub details: Option<WeatherDetails>,
@@ -80,7 +78,7 @@ impl Default for WeatherState {
     fn default() -> Self {
         Self {
             condition: WeatherCondition::Unknown,
-            temperature: "--".into(),
+            temperature_c: None,
             status: WeatherStatus::Loading,
             location: None,
             details: None,
@@ -105,11 +103,10 @@ pub struct WeatherSource {
 }
 
 impl WeatherSource {
-    pub fn new() -> SourceDescriptor<Self> {
-        let settings = Settings::load();
+    pub fn new(key: Option<Secret<String>>, settings_error: bool) -> SourceDescriptor<Self> {
         SourceDescriptor::new(Self {
-            key: settings::weather_api_key(settings.weather_api_key.as_ref()),
-            settings_error: settings.error.is_some(),
+            key,
+            settings_error,
         })
     }
 }
@@ -155,7 +152,6 @@ fn weather_worker(
         publish_weather(
             &publisher,
             WeatherState {
-                temperature: "ERR".into(),
                 status: WeatherStatus::Error,
                 ..WeatherState::default()
             },
@@ -196,7 +192,6 @@ fn weather_worker(
                     return Ok(());
                 }
                 let mut state = result.unwrap_or_else(|_| WeatherState {
-                    temperature: "ERR".into(),
                     status: WeatherStatus::Error,
                     ..WeatherState::default()
                 });
@@ -204,7 +199,6 @@ fn weather_worker(
                 state
             }
             Err(_) => WeatherState {
-                temperature: "ERR".into(),
                 status: WeatherStatus::Error,
                 ..WeatherState::default()
             },
@@ -250,11 +244,10 @@ fn fetch_weather(
         .first()
         .ok_or(WeatherError("Weather response has no condition"))?;
     let condition = weather_condition(&weather.icon);
-    let temperature = response
+    let temperature_c = response
         .main
         .temp
         .filter(|temperature| temperature.is_finite())
-        .map(|temperature| format!("{}℃", temperature.round() as i32))
         .ok_or(WeatherError("Weather response has no temperature"))?;
     let reverse_url = format!(
         "https://api.openweathermap.org/geo/1.0/reverse?lat={:.4}&lon={:.4}&limit=1&appid={}",
@@ -270,7 +263,7 @@ fn fetch_weather(
         .or_else(|| location.ip_names());
     Ok(WeatherState {
         condition,
-        temperature,
+        temperature_c: Some(temperature_c),
         status: WeatherStatus::Ready,
         location: None,
         details: Some(WeatherDetails {
