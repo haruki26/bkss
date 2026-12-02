@@ -1,5 +1,5 @@
 use crate::{Source, SourceDescriptor, SourcePublisher, base::worker::spawn_worker};
-use bkss_control::command_ipc::{
+use bkss_control::command_ipc::internal::{
     MAX_COMMAND_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, SOCKET_MODE,
     check_owned_private_socket, decode_request_header, valid_command, validate_socket_metadata,
     write_response,

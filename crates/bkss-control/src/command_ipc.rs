@@ -8,11 +8,26 @@ use std::{
     time::Duration,
 };
 
+// Keep these public paths for source compatibility.
+#[doc(hidden)]
 pub const MAX_COMMAND_BYTES: usize = 128;
+#[doc(hidden)]
 pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
+#[doc(hidden)]
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(3);
+#[doc(hidden)]
 pub const SOCKET_MODE: u32 = 0o600;
+
+/// Shared with bkss-integration; not part of the documented API.
+#[doc(hidden)]
+pub mod internal {
+    pub use super::{
+        MAX_COMMAND_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, SOCKET_MODE,
+        check_owned_private_socket, decode_request_header, valid_command, validate_socket_metadata,
+        write_response,
+    };
+}
 
 /// Synchronous client for an active command source; call it from a worker, not the UI thread.
 pub struct CommandIpcClient;
@@ -59,6 +74,7 @@ impl CommandIpcClient {
     }
 }
 
+#[doc(hidden)]
 pub fn valid_command(command: &str) -> bool {
     !command.is_empty()
         && command.len() <= MAX_COMMAND_BYTES
@@ -78,6 +94,7 @@ fn encode_request_header(command_len: usize, payload_len: usize) -> io::Result<[
     Ok(header)
 }
 
+#[doc(hidden)]
 pub fn decode_request_header(header: &[u8; 6]) -> (usize, usize) {
     (
         u16::from_be_bytes([header[0], header[1]]) as usize,
@@ -85,16 +102,19 @@ pub fn decode_request_header(header: &[u8; 6]) -> (usize, usize) {
     )
 }
 
+#[doc(hidden)]
 pub fn write_response(stream: &mut impl Write, success: bool, response: &[u8]) -> io::Result<()> {
     stream.write_all(&[u8::from(success)])?;
     stream.write_all(&(response.len() as u32).to_be_bytes())?;
     stream.write_all(response)
 }
 
+#[doc(hidden)]
 pub fn check_owned_private_socket(path: &Path) -> io::Result<()> {
     validate_socket_metadata(&std::fs::symlink_metadata(path)?)
 }
 
+#[doc(hidden)]
 pub fn validate_socket_metadata(metadata: &std::fs::Metadata) -> io::Result<()> {
     if !metadata.file_type().is_socket()
         || metadata.uid() != current_uid()?
