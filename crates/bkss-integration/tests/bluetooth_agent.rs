@@ -45,6 +45,7 @@ fn private_bluez_agent_pair_cancel_and_release_lifecycle() {
         state.adapters.len() == 1 && state.devices.len() == 1
     });
     assert!(initial.adapters[0].powered);
+    assert_eq!(initial.battery_percentage(DEVICE_PATH), Some(76));
     let registration = control
         .shared
         .registration
@@ -108,20 +109,22 @@ fn private_bluez_agent_pair_cancel_and_release_lifecycle() {
             .expect("power result")
             .is_ok()
     );
+    control.set_battery_percentage(43);
+    assert_eq!(
+        wait_ready(&cx, &scope, &reactive, |state| {
+            state.battery_percentage(DEVICE_PATH) == Some(43)
+        })
+        .battery_percentage(DEVICE_PATH),
+        Some(43)
+    );
     control.add_hotplugged_device();
-    assert_eq!(
-        wait_ready(&cx, &scope, &reactive, |state| state.devices.len() == 2)
-            .devices
-            .len(),
-        2
-    );
+    let state = wait_ready(&cx, &scope, &reactive, |state| state.devices.len() == 2);
+    assert_eq!(state.devices.len(), 2);
+    assert_eq!(state.battery_percentage("/org/bluez/hci0/dev_BB"), Some(88));
     control.remove_hotplugged_device();
-    assert_eq!(
-        wait_ready(&cx, &scope, &reactive, |state| state.devices.len() == 1)
-            .devices
-            .len(),
-        1
-    );
+    let state = wait_ready(&cx, &scope, &reactive, |state| state.devices.len() == 1);
+    assert_eq!(state.devices.len(), 1);
+    assert_eq!(state.battery_percentage("/org/bluez/hci0/dev_BB"), None);
 
     let cancel_before_pair = current_state(&cx, &reactive)
         .cancel_pairing(DEVICE_PATH)
@@ -552,12 +555,39 @@ impl FakeControl {
         .expect("emit PropertiesChanged");
     }
 
+    fn set_battery_percentage(&self, percentage: u8) {
+        let path = OwnedObjectPath::try_from(DEVICE_PATH).expect("device path");
+        self.shared
+            .objects
+            .lock()
+            .unwrap()
+            .get_mut(&path)
+            .and_then(|interfaces| interfaces.get_mut("org.bluez.Battery1"))
+            .expect("battery interface")
+            .insert("Percentage".into(), OwnedValue::from(percentage));
+        let changed = HashMap::from([("Percentage", OwnedValue::from(percentage))]);
+        futures_lite::future::block_on(self.connection.emit_signal(
+            None::<&str>,
+            DEVICE_PATH,
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            &("org.bluez.Battery1", changed, Vec::<String>::new()),
+        ))
+        .expect("emit battery PropertiesChanged");
+    }
+
     fn add_hotplugged_device(&self) {
         let path = "/org/bluez/hci0/dev_BB";
-        let interfaces = HashMap::from([(
-            interface("org.bluez.Device1"),
-            HashMap::from([("Paired".into(), OwnedValue::from(false))]),
-        )]);
+        let interfaces = HashMap::from([
+            (
+                interface("org.bluez.Device1"),
+                HashMap::from([("Paired".into(), OwnedValue::from(false))]),
+            ),
+            (
+                interface("org.bluez.Battery1"),
+                HashMap::from([("Percentage".into(), OwnedValue::from(88_u8))]),
+            ),
+        ]);
         self.shared.objects.lock().unwrap().insert(
             OwnedObjectPath::try_from(path).expect("hotplug path"),
             interfaces.clone(),
@@ -589,7 +619,10 @@ impl FakeControl {
             "InterfacesRemoved",
             &(
                 OwnedObjectPath::try_from(path).expect("hotplug path"),
-                vec![interface("org.bluez.Device1")],
+                vec![
+                    interface("org.bluez.Device1"),
+                    interface("org.bluez.Battery1"),
+                ],
             ),
         ))
         .expect("emit InterfacesRemoved");
@@ -698,14 +731,20 @@ fn initial_objects() -> ManagedObjects {
         ),
         (
             device,
-            HashMap::from([(
-                interface("org.bluez.Device1"),
-                HashMap::from([
-                    ("Paired".into(), OwnedValue::from(false)),
-                    ("Connected".into(), OwnedValue::from(false)),
-                    ("Trusted".into(), OwnedValue::from(false)),
-                ]),
-            )]),
+            HashMap::from([
+                (
+                    interface("org.bluez.Device1"),
+                    HashMap::from([
+                        ("Paired".into(), OwnedValue::from(false)),
+                        ("Connected".into(), OwnedValue::from(false)),
+                        ("Trusted".into(), OwnedValue::from(false)),
+                    ]),
+                ),
+                (
+                    interface("org.bluez.Battery1"),
+                    HashMap::from([("Percentage".into(), OwnedValue::from(76_u8))]),
+                ),
+            ]),
         ),
     ])
 }

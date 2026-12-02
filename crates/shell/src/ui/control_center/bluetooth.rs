@@ -522,6 +522,11 @@ impl ControlCenter {
         for device in devices {
             let path = device.path.clone();
             let name = bluetooth_name(device).to_owned();
+            let battery = if device.connected {
+                state.battery_percentage(&path)
+            } else {
+                None
+            };
             let pending = attempt.is_some_and(|attempt| attempt.device == path);
             let status = if pending {
                 "接続中…"
@@ -550,7 +555,18 @@ impl ControlCenter {
                     Icon::BluetoothOn.render(if device.connected { SECONDARY } else { MUTED }, 20.),
                 )
                 .child(div().flex_1().min_w_0().truncate().child(name))
-                .child(caption(status)),
+                .when_some(battery, |button, percentage| {
+                    button
+                        .aria_description(format!("バッテリー残量 {percentage}%"))
+                        .child(
+                            row()
+                                .gap_1()
+                                .flex_shrink_0()
+                                .child(battery_icon(percentage).render(MUTED, 14.))
+                                .child(caption(format!("{percentage}%"))),
+                        )
+                })
+                .child(caption(status).flex_shrink_0()),
             );
         }
         content
@@ -614,6 +630,15 @@ impl ControlCenter {
     }
 }
 
+fn battery_icon(percentage: u8) -> Icon {
+    match percentage {
+        75.. => Icon::BatteryHigh,
+        50.. => Icon::BatteryMedium,
+        25.. => Icon::BatteryLow,
+        _ => Icon::BatteryVeryLow,
+    }
+}
+
 fn bluetooth_name(device: &BluetoothDevice) -> &str {
     device
         .name
@@ -650,6 +675,15 @@ pub(super) fn bluetooth_summary(state: Option<&BluetoothState>) -> (String, Icon
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn battery_icon_reflects_percentage_without_indicating_charging() {
+        assert_eq!(battery_icon(0), Icon::BatteryVeryLow);
+        assert_eq!(battery_icon(25), Icon::BatteryLow);
+        assert_eq!(battery_icon(50), Icon::BatteryMedium);
+        assert_eq!(battery_icon(75), Icon::BatteryHigh);
+        assert_eq!(battery_icon(100), Icon::BatteryHigh);
+    }
 
     #[gpui::test]
     fn closing_during_queued_discovery_waits_for_start_and_reserves_until_cleanup(

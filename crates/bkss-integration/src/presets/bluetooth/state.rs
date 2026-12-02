@@ -20,6 +20,7 @@ use super::{BluetoothError, backend};
 
 const ADAPTER: &str = "org.bluez.Adapter1";
 const DEVICE: &str = "org.bluez.Device1";
+const BATTERY: &str = "org.bluez.Battery1";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BluetoothAdapter {
@@ -49,6 +50,7 @@ pub struct BluetoothState {
     pub authentication_requests: Vec<BluetoothAgentRequest>,
     pub agent_displays: Vec<BluetoothAgentDisplay>,
     pub(crate) commands: Option<BluetoothCommandClient>,
+    batteries: HashMap<String, u8>,
 }
 
 impl fmt::Debug for BluetoothState {
@@ -56,6 +58,7 @@ impl fmt::Debug for BluetoothState {
         f.debug_struct("BluetoothState")
             .field("adapters", &self.adapters)
             .field("devices", &self.devices)
+            .field("batteries", &self.batteries)
             .finish()
     }
 }
@@ -64,6 +67,7 @@ impl PartialEq for BluetoothState {
     fn eq(&self, other: &Self) -> bool {
         self.adapters == other.adapters
             && self.devices == other.devices
+            && self.batteries == other.batteries
             && self
                 .authentication_requests
                 .iter()
@@ -83,6 +87,10 @@ impl PartialEq for BluetoothState {
 impl Eq for BluetoothState {}
 
 impl BluetoothState {
+    pub fn battery_percentage(&self, device_path: &str) -> Option<u8> {
+        self.batteries.get(device_path).copied()
+    }
+
     pub fn set_powered(
         &self,
         adapter: impl Into<String>,
@@ -341,6 +349,14 @@ pub(super) fn map_objects(
                 connected: optional_bool(properties, DEVICE, "Connected")?.unwrap_or(false),
                 trusted: optional_bool(properties, DEVICE, "Trusted")?.unwrap_or(false),
             });
+            if let Some(properties) = interface_properties(&interfaces, BATTERY)
+                && let Some(percentage) = properties
+                    .get("Percentage")
+                    .and_then(|value| u8::try_from(value.clone()).ok())
+                    .filter(|percentage| *percentage <= 100)
+            {
+                state.batteries.insert(path.clone(), percentage);
+            }
         }
     }
     state.adapters.sort_by(|a, b| a.path.cmp(&b.path));
@@ -517,6 +533,49 @@ mod tests {
         assert!(!state.adapters[0].powered);
         assert_eq!(state.devices.len(), 1);
         assert!(!state.devices[0].connected);
+        assert_eq!(state.battery_percentage("/org/bluez/hci0/dev_AA"), None);
+    }
+
+    #[test]
+    fn battery_percentage_is_optional_and_invalid_values_do_not_reject_devices() {
+        let device_path = "/org/bluez/hci0/dev_AA";
+        let objects = HashMap::from([
+            object(
+                device_path,
+                HashMap::from([
+                    (interface(DEVICE), HashMap::new()),
+                    (
+                        interface(BATTERY),
+                        HashMap::from([("Percentage".into(), OwnedValue::from(85_u8))]),
+                    ),
+                ]),
+            ),
+            object(
+                "/org/bluez/hci0/dev_BB",
+                HashMap::from([
+                    (interface(DEVICE), HashMap::new()),
+                    (
+                        interface(BATTERY),
+                        HashMap::from([("Percentage".into(), OwnedValue::from(101_u8))]),
+                    ),
+                ]),
+            ),
+            object(
+                "/org/bluez/hci0/dev_CC",
+                HashMap::from([
+                    (interface(DEVICE), HashMap::new()),
+                    (
+                        interface(BATTERY),
+                        HashMap::from([("Percentage".into(), OwnedValue::from(42_u32))]),
+                    ),
+                ]),
+            ),
+        ]);
+        let state = map_objects(objects, None).expect("invalid battery values are ignored");
+        assert_eq!(state.devices.len(), 3);
+        assert_eq!(state.battery_percentage(device_path), Some(85));
+        assert_eq!(state.battery_percentage("/org/bluez/hci0/dev_BB"), None);
+        assert_eq!(state.battery_percentage("/org/bluez/hci0/dev_CC"), None);
     }
 
     #[test]
