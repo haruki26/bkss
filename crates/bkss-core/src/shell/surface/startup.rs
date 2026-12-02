@@ -1,6 +1,5 @@
 use crate::shell::runtime::{
-    RuntimeInner, SurfaceRegistrationError, record_setup_failure, record_surface_failure,
-    request_host_quit, stop_runtime,
+    RuntimeInner, SurfaceRegistrationError, fail_setup, record_surface_failure,
 };
 use crate::{
     ShellError,
@@ -208,11 +207,7 @@ pub(in crate::shell) fn mount_layer_surface<V: Render + 'static>(
                     work.active.set(false);
                     let error =
                         ShellError::setup(LayerSurfaceError::DisplayEnumerationTimeout { timeout });
-                    cx.update(|app| {
-                        record_setup_failure(&inner, error);
-                        stop_runtime(&inner, app);
-                        request_host_quit(&inner, app);
-                    });
+                    cx.update(|app| fail_setup(&inner, error, app));
                     break;
                 }
                 Err(StartupTargetError::DisplayTimeout {

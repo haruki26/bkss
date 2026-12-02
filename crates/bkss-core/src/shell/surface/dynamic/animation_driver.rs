@@ -179,9 +179,7 @@ impl Controller {
 
     pub(super) fn fail_animation(&self, error: crate::RunnerError, cx: &mut App) {
         if let Some(runtime) = self.runtime.upgrade() {
-            shell_runtime::record_setup_failure(&runtime, ShellError::setup(error));
-            shell_runtime::stop_runtime(&runtime, cx);
-            shell_runtime::request_host_quit(&runtime, cx);
+            shell_runtime::fail_setup(&runtime, ShellError::setup(error), cx);
         }
     }
 

@@ -192,9 +192,7 @@ impl RuntimeHandle {
     }
 
     pub(super) fn setup_failed(&self, error: ShellError, cx: &mut App) -> ShellError {
-        record_setup_failure(&self.0, error.clone());
-        stop_runtime(&self.0, cx);
-        request_host_quit(&self.0, cx);
+        fail_setup(&self.0, error.clone(), cx);
         self.result().and_then(Result::err).unwrap_or(error)
     }
 
@@ -237,7 +235,7 @@ impl Drop for RuntimeInner {
         super::surface::remove_windows_later(&self.app, std::mem::take(self.surfaces.get_mut()));
     }
 }
-pub(super) fn stop_runtime(inner: &RuntimeInner, cx: &mut App) {
+fn stop_runtime(inner: &RuntimeInner, cx: &mut App) {
     if inner.stopped.replace(true) {
         return;
     }
@@ -267,12 +265,15 @@ fn record_failure(inner: &RuntimeInner, failure: Rc<SourceFailure>) {
     }
 }
 
-pub(super) fn record_setup_failure(inner: &RuntimeInner, error: ShellError) {
+pub(super) fn fail_setup(inner: &RuntimeInner, error: ShellError, cx: &mut App) {
     let failure = inner.scope.failure();
     let mut outcome = inner.outcome.borrow_mut();
     if outcome.is_none() {
         *outcome = Some(Err(failure.map_or(error, ShellError::Source)));
     }
+    drop(outcome);
+    stop_runtime(inner, cx);
+    request_host_quit(inner, cx);
 }
 
 fn finalize_success(inner: &RuntimeInner) {
@@ -282,7 +283,7 @@ fn finalize_success(inner: &RuntimeInner) {
     }
 }
 
-pub(super) fn request_host_quit(inner: &RuntimeInner, cx: &mut App) {
+fn request_host_quit(inner: &RuntimeInner, cx: &mut App) {
     if inner.quit_host_on_failure && !inner.host_quit_requested.replace(true) {
         cx.quit();
     }
@@ -393,6 +394,51 @@ mod tests {
         ));
         assert!(matches!(runtime.result(), Some(Err(ShellError::Setup(_)))));
         drop(retained_binding);
+    }
+
+    #[test]
+    fn owned_setup_failure_records_before_cleanup_then_requests_quit_once() {
+        let cx = TestAppContext::single();
+        let stops = Rc::new(Cell::new(0));
+        let observed_cleanup = Rc::new(Cell::new(false));
+        let weak_runtime = Rc::new(RefCell::new(None::<std::rc::Weak<RuntimeInner>>));
+        let weak_slot = Rc::clone(&weak_runtime);
+        let observed = Rc::clone(&observed_cleanup);
+        let (descriptor, _) = descriptor_with_options(
+            Rc::new(Cell::new(0)),
+            stops.clone(),
+            false,
+            None,
+            Some(Rc::new(move || {
+                let runtime = weak_slot.borrow().as_ref().and_then(std::rc::Weak::upgrade);
+                observed.set(runtime.is_some_and(|runtime| {
+                    matches!(
+                        runtime.outcome.borrow().as_ref(),
+                        Some(Err(ShellError::Setup(_)))
+                    ) && !runtime.host_quit_requested.get()
+                }));
+            })),
+            1,
+        );
+        let (runtime, binding) = cx.update(|cx| {
+            let runtime = RuntimeHandle::new(cx, true);
+            *weak_runtime.borrow_mut() = Some(Rc::downgrade(&runtime.0));
+            let binding = runtime.mount(&descriptor, cx).unwrap();
+            (runtime, binding)
+        });
+
+        cx.update(|cx| {
+            let result = runtime.setup_failed(ShellError::setup(TestError("setup")), cx);
+            assert!(matches!(result, ShellError::Setup(_)));
+        });
+
+        assert!(observed_cleanup.get());
+        assert_eq!(stops.get(), 1);
+        assert!(runtime.0.host_quit_requested.get());
+        assert!(matches!(runtime.result(), Some(Err(ShellError::Setup(_)))));
+        cx.quit();
+        assert_eq!(stops.get(), 1);
+        drop(binding);
     }
 
     #[test]

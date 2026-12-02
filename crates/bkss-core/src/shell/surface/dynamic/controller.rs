@@ -396,16 +396,15 @@ impl Controller {
                             Ok(ready) => ready,
                             Err(StartupTargetError::EnumerationTimeout { timeout }) => {
                                 cx.update(|app| {
-                                    crate::shell::runtime::record_setup_failure(
+                                    crate::shell::runtime::fail_setup(
                                         &runtime,
                                         ShellError::setup(
                                             LayerSurfaceError::DisplayEnumerationTimeout {
                                                 timeout,
                                             },
                                         ),
+                                        app,
                                     );
-                                    crate::shell::runtime::stop_runtime(&runtime, app);
-                                    crate::shell::runtime::request_host_quit(&runtime, app);
                                 });
                                 return;
                             }
@@ -430,12 +429,11 @@ impl Controller {
                             let result = cx.update(|app| controller.open(display, app));
                             if let Err(error) = result {
                                 cx.update(|app| {
-                                    crate::shell::runtime::record_setup_failure(
+                                    crate::shell::runtime::fail_setup(
                                         &runtime,
                                         ShellError::setup(error),
+                                        app,
                                     );
-                                    crate::shell::runtime::stop_runtime(&runtime, app);
-                                    crate::shell::runtime::request_host_quit(&runtime, app);
                                 });
                                 return;
                             }
@@ -495,12 +493,11 @@ impl Controller {
                 Err(error) => {
                     if let Some(runtime) = self.runtime.upgrade() {
                         cx.update(|app| {
-                            crate::shell::runtime::record_setup_failure(
+                            crate::shell::runtime::fail_setup(
                                 &runtime,
                                 ShellError::setup(error),
+                                app,
                             );
-                            crate::shell::runtime::stop_runtime(&runtime, app);
-                            crate::shell::runtime::request_host_quit(&runtime, app);
                         });
                     }
                     self.clear_pending(display, generation, cx);
@@ -568,9 +565,7 @@ impl Controller {
             }
             if let Some(runtime) = self.runtime.upgrade() {
                 cx.update(|app| {
-                    crate::shell::runtime::record_setup_failure(&runtime, error.clone());
-                    crate::shell::runtime::stop_runtime(&runtime, app);
-                    crate::shell::runtime::request_host_quit(&runtime, app);
+                    crate::shell::runtime::fail_setup(&runtime, error.clone(), app);
                 });
             }
             self.clear_pending(display, generation, cx);
