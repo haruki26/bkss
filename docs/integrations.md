@@ -45,6 +45,8 @@ tray は既存 watcher があればホストとして参加し、なければ置
 
 コンパイル対象の [`source_display.rs`](../crates/bkss-ui/examples/source_display.rs) は、時計と自作 Source を使い、表示 entity が binding と購読を保持して取得済みの値を描画する例です。
 
+Bluetooth 機器の `state.device_icon(&device.path)` は、BlueZ が提供する場合に種類別のアイコン名（例: `input-keyboard`）を返します。接続していない機器からも取得でき、名前が提供されない場合は `None` を返します。
+
 ## 非同期操作
 
 操作は取得済みの状態から利用します。例えば Wi-Fi の操作は `state.operations`、音声の操作は `state.control`、Bluetooth とバックライトの操作は状態自身が提供します。

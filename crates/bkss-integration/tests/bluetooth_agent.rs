@@ -117,6 +117,22 @@ fn private_bluez_agent_pair_cancel_and_release_lifecycle() {
         .battery_percentage(DEVICE_PATH),
         Some(43)
     );
+    control.set_device_icon(Some("audio-headphones"));
+    assert_eq!(
+        wait_ready(&cx, &scope, &reactive, |state| {
+            state.device_icon(DEVICE_PATH) == Some("audio-headphones")
+        })
+        .device_icon(DEVICE_PATH),
+        Some("audio-headphones")
+    );
+    control.set_device_icon(None);
+    assert_eq!(
+        wait_ready(&cx, &scope, &reactive, |state| {
+            state.device_icon(DEVICE_PATH).is_none()
+        })
+        .device_icon(DEVICE_PATH),
+        None
+    );
     control.add_hotplugged_device();
     let state = wait_ready(&cx, &scope, &reactive, |state| state.devices.len() == 2);
     assert_eq!(state.devices.len(), 2);
@@ -576,6 +592,36 @@ impl FakeControl {
         .expect("emit battery PropertiesChanged");
     }
 
+    fn set_device_icon(&self, icon: Option<&str>) {
+        let path = OwnedObjectPath::try_from(DEVICE_PATH).expect("device path");
+        let mut objects = self.shared.objects.lock().unwrap();
+        let properties = objects
+            .get_mut(&path)
+            .and_then(|interfaces| interfaces.get_mut("org.bluez.Device1"))
+            .expect("device interface");
+        let (changed, invalidated) = match icon {
+            Some(icon) => {
+                let value =
+                    OwnedValue::try_from(zbus::zvariant::Value::from(icon)).expect("icon value");
+                properties.insert("Icon".into(), value.clone());
+                (HashMap::from([("Icon", value)]), Vec::new())
+            }
+            None => {
+                properties.remove("Icon");
+                (HashMap::new(), vec!["Icon"])
+            }
+        };
+        drop(objects);
+        futures_lite::future::block_on(self.connection.emit_signal(
+            None::<&str>,
+            DEVICE_PATH,
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            &("org.bluez.Device1", changed, invalidated),
+        ))
+        .expect("emit device Icon PropertiesChanged");
+    }
+
     fn add_hotplugged_device(&self) {
         let path = "/org/bluez/hci0/dev_BB";
         let interfaces = HashMap::from([
@@ -738,6 +784,11 @@ fn initial_objects() -> ManagedObjects {
                         ("Paired".into(), OwnedValue::from(false)),
                         ("Connected".into(), OwnedValue::from(false)),
                         ("Trusted".into(), OwnedValue::from(false)),
+                        (
+                            "Icon".into(),
+                            OwnedValue::try_from(zbus::zvariant::Value::from("input-gaming"))
+                                .expect("icon value"),
+                        ),
                     ]),
                 ),
                 (

@@ -24,7 +24,8 @@ use super::{
     auth::Prompt,
     bluetooth::{BluetoothControl, bluetooth_summary},
     slider::{LevelSlider, LevelTarget},
-    wifi::{WifiControl, wifi_summary},
+    wifi::{WifiControl, wifi_ready, wifi_summary},
+    wireless_card::wireless_card,
 };
 
 pub(crate) const CONTROL_WIDTH: f32 = 396.;
@@ -70,6 +71,7 @@ pub(crate) struct ControlCenter {
     volume: LevelSlider,
     pub(super) wifi_control: WifiControl,
     pub(super) bluetooth_control: BluetoothControl,
+    bluetooth_pending_power: Option<bool>,
     pub(super) prompt: Option<Prompt>,
     _lifetime: PanelLifetime,
 }
@@ -103,9 +105,7 @@ impl ControlCenter {
                     }
                 }),
                 bluetooth: Live::observe(bluetooth, cx, |panel: &mut Self, state, cx| {
-                    if let SourceState::Ready(state) = state {
-                        panel.update_bluetooth(state, cx);
-                    }
+                    panel.update_bluetooth(state, cx);
                 }),
                 backlight: Live::new(backlight, cx),
                 audio: Live::new(audio, cx),
@@ -113,6 +113,7 @@ impl ControlCenter {
                 volume: LevelSlider::new(cx),
                 wifi_control: WifiControl::default(),
                 bluetooth_control: BluetoothControl::default(),
+                bluetooth_pending_power: None,
                 prompt: None,
                 _lifetime: desktop.lifetime(Panel::ControlCenter, display),
                 desktop,
@@ -157,6 +158,10 @@ impl ControlCenter {
         cx.notify();
     }
 
+    pub(super) fn interaction_active(&self) -> bool {
+        self.prompt.is_none() && self.desktop.is_open(Panel::ControlCenter, self.display)
+    }
+
     pub(super) fn dispatch<F, E, D>(
         &mut self,
         operation: Result<F, D>,
@@ -180,6 +185,58 @@ impl ControlCenter {
         }
     }
 
+    fn quick_wifi_off(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Overview
+            && self.interaction_active()
+            && let Some(state) = self.wifi.get(cx).filter(wifi_ready)
+        {
+            self.dispatch(state.operations.disable(), "Wi-Fi をオフにできません", cx);
+        }
+    }
+
+    fn quick_bluetooth_toggle(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::Overview
+            || !self.interaction_active()
+            || self.bluetooth_pending_power.is_some()
+        {
+            return;
+        }
+        let Some(state) = self.bluetooth.get(cx) else {
+            return;
+        };
+        let Some(powered) = bluetooth_power_target(&state) else {
+            return;
+        };
+        self.bluetooth_pending_power = Some(powered);
+        self.error = None;
+        cx.notify();
+        cx.spawn(async move |panel, cx| {
+            let success = set_adapter_power(&state, powered, async |path, powered| {
+                match state.set_powered(path, powered) {
+                    Ok(operation) => operation.await.is_ok(),
+                    Err(_) => false,
+                }
+            })
+            .await;
+            let _ = panel.update(cx, |panel, cx| {
+                panel.bluetooth_pending_power = None;
+                if !success && panel.interaction_active() {
+                    panel.show_error(
+                        if powered {
+                            "Bluetooth をオンにできません"
+                        } else {
+                            "Bluetooth をオフにできません"
+                        },
+                        cx,
+                    );
+                } else {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn leave_wireless(&mut self, cx: &mut Context<Self>) {
         self.close_prompt(cx);
         self.wifi_control.finish_attempt();
@@ -199,7 +256,13 @@ impl ControlCenter {
         true
     }
 
-    fn render_page(&self, page: Page, active: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_page(
+        &mut self,
+        page: Page,
+        active: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let title = match page {
             Page::Overview => "コントロール",
             Page::Wifi => "Wi-Fi",
@@ -218,11 +281,16 @@ impl ControlCenter {
         let header = page_header(title, back, active, move |cx| {
             desktop.close(Panel::ControlCenter, display, cx);
         });
+        let scroller = div()
+            .id("page-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         let content = match page {
-            Page::Overview => self.overview(active, cx),
-            Page::Wifi => self.wifi_page(active, cx),
-            Page::Bluetooth => self.bluetooth_page(active, cx),
-            Page::Audio(direction) => self.audio_page(direction, active, cx),
+            Page::Overview => scroller.child(self.overview(active, window, cx)),
+            Page::Wifi => scroller.child(self.wifi_page(active, cx)),
+            Page::Bluetooth => self.bluetooth_page(scroller, active, cx),
+            Page::Audio(direction) => scroller.child(self.audio_page(direction, active, cx)),
         };
         div()
             .id(match page {
@@ -264,17 +332,10 @@ impl ControlCenter {
                         ),
                 )
             })
-            .child(
-                div()
-                    .id("page-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(content),
-            )
+            .child(content)
     }
 
-    fn overview(&self, active: bool, cx: &mut Context<Self>) -> Div {
+    fn overview(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let wifi = self.wifi.get(cx);
         let bluetooth = self.bluetooth.get(cx);
         let backlight = self.backlight.get(cx);
@@ -291,19 +352,58 @@ impl ControlCenter {
         let speaker_volume = sink
             .filter(|device| !device.volume.is_empty())
             .map(|device| device.volume.iter().sum::<f32>() / device.volume.len() as f32);
-        let (wifi_status, wifi_icon, wifi_color) = wifi_summary(wifi.as_ref());
-        let (bluetooth_status, bluetooth_icon, bluetooth_color) =
+        let (mut bluetooth_status, bluetooth_icon, bluetooth_color) =
             bluetooth_summary(bluetooth.as_ref());
-        let links = [
-            (Page::Wifi, "Wi-Fi", wifi_status, wifi_icon, wifi_color),
-            (
-                Page::Bluetooth,
+        if let Some(powered) = self.bluetooth_pending_power {
+            bluetooth_status = if powered {
+                "オンに切替中…"
+            } else {
+                "オフに切替中…"
+            }
+            .into();
+        }
+        let bluetooth_target = bluetooth
+            .as_ref()
+            .and_then(bluetooth_power_target)
+            .filter(|_| self.bluetooth_pending_power.is_none());
+        let panel = cx.entity().downgrade();
+        let open_details = |page| {
+            action_handler(panel.clone(), active, move |panel, _, cx| {
+                if panel.page == Page::Overview && panel.interaction_active() {
+                    panel.navigate(page, cx);
+                }
+            })
+        };
+        let cards = row()
+            .gap(px(8.))
+            .child(wireless_card(
+                "Wi-Fi",
+                wifi_summary(wifi.as_ref()),
+                (
+                    wifi.as_ref().is_some_and(wifi_ready).then_some(false),
+                    action_handler(panel.clone(), active, |panel, _, cx| {
+                        panel.quick_wifi_off(cx);
+                    }),
+                ),
+                active,
+                open_details(Page::Wifi),
+                window,
+                cx,
+            ))
+            .child(wireless_card(
                 "Bluetooth",
-                bluetooth_status,
-                bluetooth_icon,
-                bluetooth_color,
-            ),
-        ];
+                (bluetooth_status, bluetooth_icon, bluetooth_color),
+                (
+                    bluetooth_target,
+                    action_handler(panel.clone(), active, |panel, _, cx| {
+                        panel.quick_bluetooth_toggle(cx);
+                    }),
+                ),
+                active,
+                open_details(Page::Bluetooth),
+                window,
+                cx,
+            ));
         let muted = sink.is_some_and(|device| device.muted);
         let mic_muted = source.is_some_and(|device| device.muted);
         let audio_name = sink.map_or("出力機器がありません", |device| {
@@ -316,39 +416,7 @@ impl ControlCenter {
         let mic_icon = if mic_muted { Icon::MicOff } else { Icon::MicOn };
         column()
             .gap(px(8.))
-            .child(
-                row()
-                    .gap(px(8.))
-                    .children(links.map(|(page, title, status, icon, color)| {
-                        action(cx, active, title, title, move |panel, _, cx| {
-                            panel.navigate(page, cx)
-                        })
-                        .flex_1()
-                        .min_w_0()
-                        .justify_start()
-                        .min_h(px(66.))
-                        .px(px(10.))
-                        .rounded(px(15.))
-                        .border_1()
-                        .border_color(rgba(0xdce9ff18))
-                        .bg(rgba(0x35354f91))
-                        .child(
-                            disc(icon, color, color != MUTED).when(page == Page::Wifi, |disc| {
-                                // The Wi-Fi ink sits high and to the right despite the centered box.
-                                disc.pt(px(2.)).pr(px(4.))
-                            }),
-                        )
-                        .child(
-                            column()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_px()
-                                .child(div().truncate().font_weight(FontWeight::BOLD).child(title))
-                                .child(caption(status)),
-                        )
-                        .child(Icon::Right.render(MUTED, 12.))
-                    })),
-            )
+            .child(cards)
             .child(
                 module().child(
                     row()
@@ -553,8 +621,7 @@ impl Render for ControlCenter {
             }
         }
         let width = window.viewport_size().width;
-        let active =
-            self.prompt.is_none() && self.desktop.is_open(Panel::ControlCenter, self.display);
+        let active = self.interaction_active();
         let mut clipped = div()
             .size_full()
             .relative()
@@ -571,7 +638,7 @@ impl Render for ControlCenter {
             let direction = if self.page == Page::Overview { -1. } else { 1. };
             offset = width * (direction * (1. - fraction));
             clipped = clipped.child(
-                self.render_page(previous, false, cx)
+                self.render_page(previous, false, window, cx)
                     .left(width * (-direction * fraction)),
             );
             window.request_animation_frame();
@@ -579,7 +646,7 @@ impl Render for ControlCenter {
             self.motion = None;
         }
         clipped = clipped
-            .child(self.render_page(self.page, active, cx).left(offset))
+            .child(self.render_page(self.page, active, window, cx).left(offset))
             .children(self.prompt.as_ref().map(|prompt| prompt.render(cx)));
 
         let desktop = self.desktop.clone();
@@ -598,10 +665,12 @@ impl Render for ControlCenter {
                 move |event, window, cx| match event.keystroke.key.as_str() {
                     "escape" => {
                         cx.stop_propagation();
-                        let modal_closed = view.upgrade().is_some_and(|panel| {
-                            panel.update(cx, |panel, cx| panel.dismiss_prompt(cx))
+                        let dismissed = view.upgrade().is_some_and(|panel| {
+                            panel.update(cx, |panel, cx| {
+                                panel.dismiss_prompt(cx) || panel.dismiss_bluetooth_menu(window, cx)
+                            })
                         });
-                        if !modal_closed {
+                        if !dismissed {
                             desktop.close(Panel::ControlCenter, display, cx);
                         }
                     }
@@ -623,6 +692,27 @@ impl Render for ControlCenter {
                     .child(clipped),
             )
     }
+}
+
+pub(super) fn bluetooth_power_target(state: &BluetoothState) -> Option<bool> {
+    (!state.adapters.is_empty()).then(|| !state.adapters.iter().any(|adapter| adapter.powered))
+}
+
+async fn set_adapter_power(
+    state: &BluetoothState,
+    powered: bool,
+    mut set_powered: impl AsyncFnMut(&str, bool) -> bool,
+) -> bool {
+    let mut success = true;
+    // BlueZ's command queue is bounded; await each result before submitting the next.
+    for adapter in state
+        .adapters
+        .iter()
+        .filter(|adapter| adapter.powered != powered)
+    {
+        success &= set_powered(adapter.path.as_str(), powered).await;
+    }
+    success
 }
 
 fn audio_picker(
@@ -744,7 +834,12 @@ fn mute_disc(button: Stateful<Div>, icon: Icon, color: u32, muted: bool) -> Stat
     )
 }
 
-fn disc_icon<E: Styled + ParentElement>(el: E, icon: Icon, color: u32, highlighted: bool) -> E {
+pub(super) fn disc_icon<E: Styled + ParentElement>(
+    el: E,
+    icon: Icon,
+    color: u32,
+    highlighted: bool,
+) -> E {
     el.size(px(32.))
         .flex_shrink_0()
         .rounded_full()
@@ -797,7 +892,7 @@ fn action_handler(
     }
 }
 
-fn action_state(button: Stateful<Div>, active: bool) -> Stateful<Div> {
+pub(super) fn action_state(button: Stateful<Div>, active: bool) -> Stateful<Div> {
     button
         .tab_stop(active)
         .when(!active, |element| element.cursor_default())
@@ -815,9 +910,54 @@ pub(super) fn display_name<'a>(description: &'a str, fallback: &'a str) -> &'a s
 mod tests {
     use std::cell::{Cell, RefCell};
 
+    use bkss_integration::BluetoothAdapter;
     use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, point, size};
 
     use super::*;
+
+    fn adapter(path: &str, powered: bool) -> BluetoothAdapter {
+        BluetoothAdapter {
+            path: path.into(),
+            address: None,
+            name: None,
+            powered,
+            discoverable: false,
+            discovering: false,
+        }
+    }
+
+    #[test]
+    fn bluetooth_toggle_attempts_all_adapters_that_need_to_change_even_after_failure() {
+        let mut state = BluetoothState::default();
+        assert_eq!(bluetooth_power_target(&state), None);
+        state.adapters = vec![
+            adapter("/hci0", true),
+            adapter("/hci1", false),
+            adapter("/hci2", true),
+        ];
+        let check = |state: &BluetoothState, expected_power, expected_paths: &[&str]| {
+            let powered = bluetooth_power_target(state).unwrap();
+            assert_eq!(powered, expected_power);
+            let mut calls = Vec::new();
+            let success = futures_lite::future::block_on(set_adapter_power(
+                state,
+                powered,
+                async |path, powered| {
+                    assert_eq!(powered, expected_power);
+                    calls.push(path.to_owned());
+                    path != "/hci0"
+                },
+            ));
+            assert!(!success);
+            assert_eq!(calls, expected_paths);
+        };
+        check(&state, false, &["/hci0", "/hci2"]);
+        state
+            .adapters
+            .iter_mut()
+            .for_each(|adapter| adapter.powered = false);
+        check(&state, true, &["/hci0", "/hci1", "/hci2"]);
+    }
 
     #[gpui::test]
     fn panel_header_close_is_rightmost_and_separate_from_back(cx: &mut TestAppContext) {

@@ -51,6 +51,7 @@ pub struct BluetoothState {
     pub agent_displays: Vec<BluetoothAgentDisplay>,
     pub(crate) commands: Option<BluetoothCommandClient>,
     batteries: HashMap<String, u8>,
+    device_icons: HashMap<String, String>,
 }
 
 impl fmt::Debug for BluetoothState {
@@ -59,6 +60,7 @@ impl fmt::Debug for BluetoothState {
             .field("adapters", &self.adapters)
             .field("devices", &self.devices)
             .field("batteries", &self.batteries)
+            .field("device_icons", &self.device_icons)
             .finish()
     }
 }
@@ -68,6 +70,7 @@ impl PartialEq for BluetoothState {
         self.adapters == other.adapters
             && self.devices == other.devices
             && self.batteries == other.batteries
+            && self.device_icons == other.device_icons
             && self
                 .authentication_requests
                 .iter()
@@ -89,6 +92,10 @@ impl Eq for BluetoothState {}
 impl BluetoothState {
     pub fn battery_percentage(&self, device_path: &str) -> Option<u8> {
         self.batteries.get(device_path).copied()
+    }
+
+    pub fn device_icon(&self, device_path: &str) -> Option<&str> {
+        self.device_icons.get(device_path).map(String::as_str)
     }
 
     pub fn set_powered(
@@ -340,6 +347,7 @@ pub(super) fn map_objects(
         }
         if let Some(properties) = interface_properties(&interfaces, DEVICE) {
             let adapter = optional_path(properties, DEVICE, "Adapter")?;
+            let icon = optional_string(properties, DEVICE, "Icon")?;
             state.devices.push(BluetoothDevice {
                 path: path.clone(),
                 adapter,
@@ -349,6 +357,9 @@ pub(super) fn map_objects(
                 connected: optional_bool(properties, DEVICE, "Connected")?.unwrap_or(false),
                 trusted: optional_bool(properties, DEVICE, "Trusted")?.unwrap_or(false),
             });
+            if let Some(icon) = icon {
+                state.device_icons.insert(path.clone(), icon);
+            }
             if let Some(properties) = interface_properties(&interfaces, BATTERY)
                 && let Some(percentage) = properties
                     .get("Percentage")
@@ -533,7 +544,37 @@ mod tests {
         assert!(!state.adapters[0].powered);
         assert_eq!(state.devices.len(), 1);
         assert!(!state.devices[0].connected);
+        assert_eq!(state.device_icon("/org/bluez/hci0/dev_AA"), None);
         assert_eq!(state.battery_percentage("/org/bluez/hci0/dev_AA"), None);
+    }
+
+    #[test]
+    fn paired_disconnected_device_preserves_optional_bluez_icon() {
+        let path = "/org/bluez/hci0/dev_AA";
+        let state = map_objects(
+            HashMap::from([object(
+                path,
+                HashMap::from([(
+                    interface(DEVICE),
+                    HashMap::from([
+                        ("Paired".into(), OwnedValue::from(true)),
+                        ("Connected".into(), OwnedValue::from(false)),
+                        (
+                            "Icon".into(),
+                            OwnedValue::try_from(zbus::zvariant::Value::from("input-gaming"))
+                                .expect("owned icon value"),
+                        ),
+                    ]),
+                )]),
+            )]),
+            None,
+        )
+        .expect("valid BlueZ device properties");
+
+        let device = &state.devices[0];
+        assert!(device.paired);
+        assert!(!device.connected);
+        assert_eq!(state.device_icon(path), Some("input-gaming"));
     }
 
     #[test]

@@ -416,7 +416,7 @@ fn active_ap(device: &WifiDevice) -> Option<&WifiAccessPoint> {
     device.access_points.iter().find(|ap| ap.path == *active)
 }
 
-fn wifi_ready(state: &WifiState) -> bool {
+pub(super) fn wifi_ready(state: &WifiState) -> bool {
     state.networking_enabled && state.radio_enabled && !state.devices.is_empty()
 }
 
