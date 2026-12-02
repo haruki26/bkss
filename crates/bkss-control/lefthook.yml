@@ -1,0 +1,29 @@
+pre-commit:
+  parallel: true
+  commands:
+    control-format:
+      root: crates/bkss-control
+      glob:
+        - "crates/bkss-control/*.rs"
+        - "crates/bkss-control/**/*.rs"
+      run: cargo fmt -- {staged_files}
+      stage_fixed: true
+    control-lint:
+      root: crates/bkss-control
+      glob:
+        - "crates/bkss-control/*.rs"
+        - "crates/bkss-control/**/*.rs"
+      run: cargo clippy
+      stage_fixed: true
+
+pre-push:
+  commands:
+    control-test:
+      glob:
+        - "crates/bkss-control/*.rs"
+        - "crates/bkss-control/**/*.rs"
+        - "crates/bkss-control/Cargo.toml"
+        - "crates/bkss-control/lefthook.yml"
+        - "Cargo.toml"
+        - "Cargo.lock"
+      run: cargo test -p bkss-control
