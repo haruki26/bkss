@@ -40,6 +40,7 @@ enum Request {
     Volume(DeviceKind, f32),
     Mute(DeviceKind, bool),
     DefaultSink(String),
+    DefaultSource(String),
 }
 
 #[derive(Clone)]
@@ -95,6 +96,16 @@ impl AudioControl {
             .dispatch(Request::DefaultSink(name.to_owned()))
             .map_err(AudioControlError::Dispatch)
     }
+
+    /// Sets the server's default source without explicitly moving any active streams.
+    pub fn set_default_source(
+        &self,
+        name: &str,
+    ) -> Result<Operation<(), AudioError>, AudioControlError> {
+        self.commands
+            .dispatch(Request::DefaultSource(name.to_owned()))
+            .map_err(AudioControlError::Dispatch)
+    }
 }
 
 #[derive(Debug)]
@@ -133,6 +144,16 @@ fn validate_default_sink_name(name: &str) -> Result<(), AudioError> {
         return Err(AudioError::Backend {
             operation: "set default audio sink",
             cause: "sink name contains a NUL byte".into(),
+        });
+    }
+    Ok(())
+}
+
+fn validate_default_source_name(name: &str) -> Result<(), AudioError> {
+    if name.contains('\0') {
+        return Err(AudioError::Backend {
+            operation: "set default audio source",
+            cause: "source name contains a NUL byte".into(),
         });
     }
     Ok(())
@@ -507,6 +528,18 @@ fn apply_request(
             });
             return wait_command(mainloop, context, operation, done, success, cancellation);
         }
+        Request::DefaultSource(name) => {
+            validate_default_source_name(&name)?;
+            let done = Rc::new(Cell::new(false));
+            let success = Rc::new(Cell::new(false));
+            let done_callback = Rc::clone(&done);
+            let success_callback = Rc::clone(&success);
+            let operation = context.set_default_source(&name, move |ok| {
+                success_callback.set(ok);
+                done_callback.set(true);
+            });
+            return wait_command(mainloop, context, operation, done, success, cancellation);
+        }
     };
     let done = Rc::new(Cell::new(false));
     let success = Rc::new(Cell::new(false));
@@ -717,6 +750,44 @@ mod tests {
         let request = block_on(receiver.recv()).expect("valid request reaches worker");
         let (request, reply) = request.into_parts();
         assert!(matches!(request, Request::DefaultSink(name) if name == "usb_output"));
+        reply(Ok(()));
+        block_on(operation).expect("fake worker replies successfully");
+        drop(cancel_sender);
+        drop(receiver);
+    }
+
+    #[test]
+    fn default_source_validates_names_at_the_worker_boundary() {
+        let (cancel_sender, cancellation) = worker::cancellation_channel();
+        let (commands, receiver) =
+            command::channel::<Request, (), AudioError>(NonZeroUsize::MIN, cancellation);
+        let control = AudioControl { commands };
+
+        let invalid = control
+            .set_default_source("invalid\0source")
+            .expect("validation happens on the worker");
+        let request = block_on(receiver.recv()).expect("request reaches worker");
+        let (request, reply) = request.into_parts();
+        let Request::DefaultSource(name) = request else {
+            panic!("default source request expected");
+        };
+        let result = validate_default_source_name(&name);
+        assert!(matches!(
+            result,
+            Err(AudioError::Backend {
+                operation: "set default audio source",
+                ref cause,
+            }) if cause == "source name contains a NUL byte"
+        ));
+        reply(result);
+        assert!(block_on(invalid).is_err());
+
+        let operation = control
+            .set_default_source("usb_input")
+            .expect("valid source name is admitted");
+        let request = block_on(receiver.recv()).expect("valid request reaches worker");
+        let (request, reply) = request.into_parts();
+        assert!(matches!(request, Request::DefaultSource(name) if name == "usb_input"));
         reply(Ok(()));
         block_on(operation).expect("fake worker replies successfully");
         drop(cancel_sender);

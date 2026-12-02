@@ -5,7 +5,7 @@ use std::{
 };
 
 use bkss_core::{RuntimeHandle, ShellError, SourceState};
-use bkss_integration::{AudioState, BacklightState, BluetoothState, WifiState};
+use bkss_integration::{AudioDeviceState, AudioState, BacklightState, BluetoothState, WifiState};
 use bkss_ui::effects::{GlassState, MountedGlassDecoration};
 use gpui::{
     App, Context, DisplayId, Div, Entity, FocusHandle, FontWeight, IntoElement, Stateful,
@@ -35,7 +35,22 @@ pub(super) enum Page {
     Overview,
     Wifi,
     Bluetooth,
-    Sound,
+    Audio(AudioDirection),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AudioDirection {
+    Output,
+    Input,
+}
+
+impl AudioDirection {
+    fn default_device(self, state: &AudioState) -> Option<&AudioDeviceState> {
+        match self {
+            Self::Output => state.default_sink.as_ref(),
+            Self::Input => state.default_source.as_ref(),
+        }
+    }
 }
 
 pub(crate) struct ControlCenter {
@@ -189,7 +204,8 @@ impl ControlCenter {
             Page::Overview => "コントロール",
             Page::Wifi => "Wi-Fi",
             Page::Bluetooth => "Bluetooth",
-            Page::Sound => "音声出力",
+            Page::Audio(AudioDirection::Output) => "音声出力",
+            Page::Audio(AudioDirection::Input) => "入力機器",
         };
         let back = (page != Page::Overview).then(|| {
             action(cx, active, "back", "戻る", |panel, _, cx| {
@@ -206,14 +222,15 @@ impl ControlCenter {
             Page::Overview => self.overview(active, cx),
             Page::Wifi => self.wifi_page(active, cx),
             Page::Bluetooth => self.bluetooth_page(active, cx),
-            Page::Sound => self.output_page(active, cx),
+            Page::Audio(direction) => self.audio_page(direction, active, cx),
         };
         div()
             .id(match page {
                 Page::Overview => "overview-page",
                 Page::Wifi => "wifi-page",
                 Page::Bluetooth => "bluetooth-page",
-                Page::Sound => "sound-page",
+                Page::Audio(AudioDirection::Output) => "sound-page",
+                Page::Audio(AudioDirection::Input) => "sound-input-page",
             })
             .size_full()
             .absolute()
@@ -295,31 +312,6 @@ impl ControlCenter {
         let mic_name = source.map_or("入力機器がありません", |device| {
             display_name(&device.description, &device.name)
         });
-        let audio_output_button = action_state(
-            button_with_hover(
-                "sound-output",
-                "音声出力を選ぶ",
-                action_handler(cx.entity().downgrade(), active, |panel, _, cx| {
-                    panel.navigate(Page::Sound, cx);
-                }),
-                |style| style.bg(rgba(0x0c0d1894)),
-            ),
-            active,
-        )
-        .min_w_0()
-        .w_full()
-        .justify_start()
-        .px_2()
-        .bg(rgba(0xffffff16))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(rgb(MUTED))
-                .child(audio_name.to_owned()),
-        )
-        .child(Icon::Right.render(MUTED, 14.));
         let speaker_icon = icons::volume_glyph(speaker_volume.unwrap_or_default(), muted);
         let mic_icon = if mic_muted { Icon::MicOff } else { Icon::MicOn };
         column()
@@ -435,100 +427,118 @@ impl ControlCenter {
                                 ),
                             ),
                     )
-                    .child(audio_output_button),
+                    .child(audio_picker(AudioDirection::Output, audio_name, active, cx)),
             )
             .child(
-                module().child(
-                    row()
-                        .gap_2()
-                        .when_else(
-                            source.is_some(),
-                            |row| {
-                                row.child(mute_disc(
-                                    action(
-                                        cx,
-                                        active,
-                                        "mic-mute",
-                                        "マイクのミュート",
-                                        |panel, _, cx| {
-                                            if let Some(state) = panel.audio.get(cx)
-                                                && let Some(source) = state.default_source
-                                            {
-                                                panel.dispatch(
-                                                    state.control.set_input_muted(!source.muted),
-                                                    "マイクのミュートを切り替えられません",
-                                                    cx,
-                                                );
-                                            }
-                                        },
-                                    ),
-                                    mic_icon,
-                                    SECONDARY,
-                                    mic_muted,
-                                ))
-                            },
-                            |row| row.child(disc(mic_icon, MUTED, false)),
-                        )
-                        .child(
-                            column()
-                                .flex_1()
-                                .child(
-                                    row()
-                                        .child(div().font_weight(FontWeight::BOLD).child("マイク"))
-                                        .when(mic_muted, |row| row.child(caption("ミュート中"))),
-                                )
-                                .child(caption(mic_name.to_owned())),
-                        ),
-                ),
+                module()
+                    .gap_1()
+                    .child(
+                        row()
+                            .when_else(
+                                source.is_some(),
+                                |row| {
+                                    row.child(mute_disc(
+                                        action(
+                                            cx,
+                                            active,
+                                            "mic-mute",
+                                            "マイクのミュート",
+                                            |panel, _, cx| {
+                                                if let Some(state) = panel.audio.get(cx)
+                                                    && let Some(source) = state.default_source
+                                                {
+                                                    panel.dispatch(
+                                                        state
+                                                            .control
+                                                            .set_input_muted(!source.muted),
+                                                        "マイクのミュートを切り替えられません",
+                                                        cx,
+                                                    );
+                                                }
+                                            },
+                                        ),
+                                        mic_icon,
+                                        SECONDARY,
+                                        mic_muted,
+                                    ))
+                                },
+                                |row| row.child(disc(mic_icon, MUTED, false)),
+                            )
+                            .child(div().font_weight(FontWeight::BOLD).child("マイク"))
+                            .when(mic_muted, |row| row.child(caption("ミュート中"))),
+                    )
+                    .child(audio_picker(AudioDirection::Input, mic_name, active, cx)),
             )
     }
 
-    fn output_page(&self, active: bool, cx: &mut Context<Self>) -> Div {
+    fn audio_page(&self, direction: AudioDirection, active: bool, cx: &mut Context<Self>) -> Div {
         let Some(state) = self.audio.get(cx) else {
-            return empty("音声出力を取得中…");
+            return empty(match direction {
+                AudioDirection::Output => "音声出力を取得中…",
+                AudioDirection::Input => "入力機器を取得中…",
+            });
         };
-        if state.available_sinks.is_empty() {
-            return empty("出力機器がありません");
+        let (devices, kind, icon, empty_message) = match direction {
+            AudioDirection::Output => (
+                &state.available_sinks,
+                "output",
+                Icon::VolumeLow,
+                "出力機器がありません",
+            ),
+            AudioDirection::Input => (
+                &state.available_sources,
+                "input",
+                Icon::MicOn,
+                "入力機器がありません",
+            ),
+        };
+        if devices.is_empty() {
+            return empty(empty_message);
         }
-        let default = state.default_sink.as_ref().map(|sink| sink.name.as_str());
-        column()
-            .gap_1()
-            .children(state.available_sinks.iter().map(|device| {
-                let name = device.name.clone();
-                let selected = default == Some(name.as_str());
-                let title = display_name(&device.description, &name).to_owned();
-                action(
-                    cx,
-                    active,
-                    gpui::ElementId::Name(format!("output-{name}").into()),
-                    title.clone(),
-                    move |panel, _, cx| {
-                        if let Some(state) = panel.audio.get(cx)
-                            && state
-                                .default_sink
-                                .as_ref()
-                                .is_none_or(|sink| sink.name != name)
-                        {
-                            panel.dispatch(
+        let default = direction
+            .default_device(&state)
+            .map(|device| device.name.as_str());
+        column().gap_1().children(devices.iter().map(|device| {
+            let name = device.name.clone();
+            let selected = default == Some(name.as_str());
+            let title = display_name(&device.description, &name).to_owned();
+            action(
+                cx,
+                active,
+                gpui::ElementId::Name(format!("{kind}-{name}").into()),
+                title.clone(),
+                move |panel, _, cx| {
+                    if let Some(state) = panel.audio.get(cx)
+                        && direction
+                            .default_device(&state)
+                            .is_none_or(|device| device.name != name)
+                    {
+                        let (operation, failure) = match direction {
+                            AudioDirection::Output => (
                                 state.control.set_default_sink(name.as_str()),
                                 "音声出力を切り替えられません",
-                                cx,
-                            );
-                        }
-                    },
-                )
-                .min_h(px(46.))
-                .justify_start()
-                .bg(if selected {
-                    rgba(0x89b4fa28)
-                } else {
-                    rgba(0x35354f91)
-                })
-                .aria_selected(selected)
-                .child(Icon::VolumeLow.render(if selected { BLUE } else { MUTED }, 19.))
-                .child(div().flex_1().min_w_0().truncate().child(title))
-                .when(selected, |el| el.child(caption("使用中")))
-            }))
+                            ),
+                            AudioDirection::Input => (
+                                state.control.set_default_source(name.as_str()),
+                                "入力機器を切り替えられません",
+                            ),
+                        };
+                        panel.dispatch(operation, failure, cx);
+                    }
+                },
+            )
+            .min_h(px(46.))
+            .justify_start()
+            .bg(if selected {
+                rgba(0x89b4fa28)
+            } else {
+                rgba(0x35354f91)
+            })
+            .aria_selected(selected)
+            .child(icon.render(if selected { BLUE } else { MUTED }, 19.))
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .when(selected, |el| el.child(caption("使用中").flex_shrink_0()))
+        }))
     }
 }
 
@@ -613,6 +623,45 @@ impl Render for ControlCenter {
                     .child(clipped),
             )
     }
+}
+
+fn audio_picker(
+    direction: AudioDirection,
+    device_name: &str,
+    active: bool,
+    cx: &Context<ControlCenter>,
+) -> Stateful<Div> {
+    let (id, label) = match direction {
+        AudioDirection::Output => ("sound-output", "音声出力を選ぶ"),
+        AudioDirection::Input => ("sound-input", "入力機器を選ぶ"),
+    };
+    let device_name: gpui::SharedString = device_name.to_owned().into();
+    action_state(
+        button_with_hover(
+            id,
+            label,
+            action_handler(cx.entity().downgrade(), active, move |panel, _, cx| {
+                panel.navigate(Page::Audio(direction), cx);
+            }),
+            |style| style.bg(rgba(0x0c0d1894)),
+        ),
+        active,
+    )
+    .min_w_0()
+    .w_full()
+    .justify_start()
+    .px_2()
+    .bg(rgba(0xffffff16))
+    .aria_description(device_name.clone())
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(rgb(MUTED))
+            .child(device_name),
+    )
+    .child(Icon::Right.render(MUTED, 14.))
 }
 
 fn page_header(
