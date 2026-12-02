@@ -10,4 +10,5 @@ gpui = { workspace = true, features = ["wayland"] }
 
 [dev-dependencies]
 bkss-integration = { workspace = true }
+bkss-control = { workspace = true }
 gpui = { workspace = true, features = ["test-support"] }

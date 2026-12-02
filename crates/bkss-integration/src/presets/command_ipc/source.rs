@@ -1,9 +1,14 @@
 use crate::{Source, SourceDescriptor, SourcePublisher, base::worker::spawn_worker};
+use bkss_control::command_ipc::{
+    MAX_COMMAND_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, SOCKET_MODE,
+    check_owned_private_socket, decode_request_header, valid_command, validate_socket_metadata,
+    write_response,
+};
 use gpui::App;
 use std::{
     collections::HashSet,
     fs::{File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read},
     os::{
         unix::fs::FileTypeExt,
         unix::{
@@ -17,15 +22,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_COMMAND_BYTES: usize = 128;
-const MAX_REQUEST_BYTES: usize = 64 * 1024;
-const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const REQUEST_QUEUE: usize = 16;
 const IO_POLL: Duration = Duration::from_millis(100);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
-const CLIENT_TIMEOUT: Duration = Duration::from_secs(3);
 const SOCKET_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
-const SOCKET_MODE: u32 = 0o600;
 const DIRECTORY_MODE: u32 = 0o700;
 
 /// Inert declaration of a private Unix-socket command source.
@@ -55,15 +55,7 @@ impl CommandIpc {
             ));
         }
         let commands: HashSet<String> = commands.into_iter().map(Into::into).collect();
-        if commands.is_empty()
-            || commands.iter().any(|name| {
-                name.is_empty()
-                    || name.len() > MAX_COMMAND_BYTES
-                    || !name.bytes().all(|byte| {
-                        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
-                    })
-            })
-        {
+        if commands.is_empty() || commands.iter().any(|name| !valid_command(name)) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "command names must be nonempty ASCII identifiers of at most 128 bytes",
@@ -392,60 +384,6 @@ impl CommandIpcRequest {
     }
 }
 
-/// Synchronous client for the active command source; call it from a worker, not the UI thread.
-pub struct CommandIpcClient;
-
-impl CommandIpcClient {
-    /// Sends one registered command and waits for its explicit response.
-    pub fn send(socket: impl AsRef<Path>, command: &str, payload: &[u8]) -> io::Result<Vec<u8>> {
-        if command.is_empty()
-            || command.len() > MAX_COMMAND_BYTES
-            || !command
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-            || payload.len() > MAX_REQUEST_BYTES
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid IPC request",
-            ));
-        }
-        let socket = socket.as_ref();
-        check_owned_private_socket(socket)?;
-        let mut stream = UnixStream::connect(socket)?;
-        set_timeouts(&stream)?;
-        let command_len = u16::try_from(command.len())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "command name is too long"))?;
-        let payload_len = u32::try_from(payload.len())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "payload is too large"))?;
-        stream.write_all(&command_len.to_be_bytes())?;
-        stream.write_all(&payload_len.to_be_bytes())?;
-        stream.write_all(command.as_bytes())?;
-        stream.write_all(payload)?;
-
-        let mut status = [0_u8; 1];
-        stream.read_exact(&mut status)?;
-        let mut length = [0_u8; 4];
-        stream.read_exact(&mut length)?;
-        let length = u32::from_be_bytes(length) as usize;
-        if length > MAX_RESPONSE_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "IPC response is too large",
-            ));
-        }
-        let mut response = vec![0; length];
-        stream.read_exact(&mut response)?;
-        if status[0] == 1 {
-            Ok(response)
-        } else {
-            Err(io::Error::other(
-                String::from_utf8_lossy(&response).into_owned(),
-            ))
-        }
-    }
-}
-
 fn serve(
     listener: UnixListener,
     commands: HashSet<String>,
@@ -477,8 +415,7 @@ fn handle_client(
     let deadline = Instant::now() + REQUEST_TIMEOUT;
     let mut header = [0_u8; 6];
     read_request_bytes(&mut stream, &mut header, cancellation, deadline)?;
-    let name_len = u16::from_be_bytes([header[0], header[1]]) as usize;
-    let payload_len = u32::from_be_bytes([header[2], header[3], header[4], header[5]]) as usize;
+    let (name_len, payload_len) = decode_request_header(&header);
     if name_len == 0 || name_len > MAX_COMMAND_BYTES || payload_len > MAX_REQUEST_BYTES {
         return write_response(&mut stream, false, b"invalid request size");
     }
@@ -554,17 +491,6 @@ fn read_request_bytes(
     Ok(())
 }
 
-fn write_response(stream: &mut UnixStream, success: bool, response: &[u8]) -> io::Result<()> {
-    stream.write_all(&[u8::from(success)])?;
-    stream.write_all(&(response.len() as u32).to_be_bytes())?;
-    stream.write_all(response)
-}
-
-fn set_timeouts(stream: &UnixStream) -> io::Result<()> {
-    stream.set_read_timeout(Some(CLIENT_TIMEOUT))?;
-    stream.set_write_timeout(Some(CLIENT_TIMEOUT))
-}
-
 fn check_private_directory(path: &Path) -> io::Result<()> {
     if !path.is_absolute() {
         return Err(io::Error::new(
@@ -580,24 +506,6 @@ fn check_private_directory(path: &Path) -> io::Result<()> {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "runtime directory must be owned by the current user with mode 0700",
-        ));
-    }
-    Ok(())
-}
-
-fn check_owned_private_socket(path: &Path) -> io::Result<()> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    validate_socket_metadata(&metadata)
-}
-
-fn validate_socket_metadata(metadata: &std::fs::Metadata) -> io::Result<()> {
-    if !metadata.file_type().is_socket()
-        || metadata.uid() != current_uid()?
-        || metadata.mode() & 0o7777 != SOCKET_MODE
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "IPC endpoint must be a private Unix socket owned by the current user",
         ));
     }
     Ok(())

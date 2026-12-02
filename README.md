@@ -38,7 +38,7 @@ UI 内で作る値には、初期値がすぐ利用できる `State<T>` を使�
 
 ### 3. Surface に Glass を指定する
 
-背景効果が必要な `Bar`、`Overlay`、`ShellSurface` には、専用の `.namespace("my-panel")` と `.glass()` を指定します。表示前にアプリの Surface 宣言一式を `bkss_ui::shell::hyprland_config` へ渡すと、閉じているパネルも含めて一つの Lua 設定を生成できます。`bkss_ui::shell::export_hyprland_command` を使えば、アプリに標準の設定出力コマンドを追加できます。設定の読み込みと Hyprglass のロードは別途必要です。
+背景効果が必要な `Bar`、`Overlay`、`ShellSurface` には、専用の `.namespace("my-panel")` と `.glass()` を指定します。表示前にアプリの Surface 宣言一式を `bkss_ui::shell::hyprland_config` へ渡すと、閉じているパネルも含めて一つの Lua 設定を生成できます。`bkss_control::export_hyprland_command` を使えば、アプリに標準の設定出力コマンドを追加できます。設定の読み込みと Hyprglass のロードは別途必要です。
 
 装飾だけなら `bkss_ui::effects::GlassDecoration::new()` を使い、GPUI の `Styled` と `ParentElement` で padding や子要素を合成できます。独自の装飾や reactive な style が必要なら、view が `bkss_ui::effects::MountedGlassDecoration` を保持し、render ごとに `element(state, cx)` で新しい element を生成します。`GlassStyle` で radius、opacity、tint、任意の border/rim、inner highlight/shadow を指定できます。tint の alpha と opacity は乗算されますが、子 content の不透明度は変えません。装飾だけでは背景効果も focus／click の挙動も追加しません。
 

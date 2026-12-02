@@ -225,7 +225,7 @@ fn main() -> ExitCode {
         .glass()
         .no_native_animation();
     let control = declaration(CONTROL, Anchor::BOTTOM | Anchor::LEFT);
-    match bkss_ui::shell::export_hyprland_command(&raw_args, || {
+    match bkss_control::export_hyprland_command(&raw_args, || {
         hyprland_config([&target, &control]).map_err(Into::into)
     }) {
         Ok(true) => return ExitCode::SUCCESS,

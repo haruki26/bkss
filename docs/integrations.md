@@ -84,7 +84,7 @@ if let Some(request) = request {
 }
 ```
 
-`CommandIpcClient::send(socket_path, command, payload)` は同期 API なので UI thread ではなく worker から呼びます。`runtime_dir` は絶対パスの、現在のユーザー所有かつ mode `0700` の既存ディレクトリである必要があります。socket は mode `0600` で作成されます。
+送信側は `bkss_control::command_ipc::CommandIpcClient::send(socket_path, command, payload)` を使います。同期 API なので UI thread ではなく worker から呼びます。受信側の `CommandIpc` と `CommandIpcState` は `bkss-integration` が提供します。`runtime_dir` は絶対パスの、現在のユーザー所有かつ mode `0700` の既存ディレクトリである必要があります。socket は mode `0600` で作成されます。
 
 source は `<socket_path>.lock` の排他を稼働中保持します。lockfile は空の自己所有通常ファイルで mode `0600` とし、終了後も削除しません。稼働中に手動削除すると排他が別の inode に分かれるため、削除しないでください。
 

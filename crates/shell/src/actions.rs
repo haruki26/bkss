@@ -8,7 +8,8 @@ use std::{
     time::Duration,
 };
 
-use bkss_integration::{CommandIpcClient, Hyprland, WorkspaceSwitch};
+use bkss_control::command_ipc::CommandIpcClient;
+use bkss_integration::{Hyprland, WorkspaceSwitch};
 
 pub struct Actions {
     hyprland_socket_dir: std::path::PathBuf,

@@ -13,12 +13,13 @@ BKSS は Rust と GPUI で Linux Wayland 向けシェルを組み立てるライ
 
 ## Workspace の構成と責務
 
-- Rust 2024 edition の Cargo workspace とし、`crates/bkss-core`、`crates/bkss-integration`、`crates/bkss-ui` とアプリケーションの `crates/shell` で構成します。
+- Rust 2024 edition の Cargo workspace とし、`crates/bkss-core`、`crates/bkss-control`、`crates/bkss-integration`、`crates/bkss-ui` とアプリケーションの `crates/shell` で構成します。
 - `bkss-core` は Glass の style・reactive 更新・GPUI 描画、runtime、reactive/resource、低レベルの Surface と lifecycle、animation の実行機構を担います。
 - `bkss-integration` は core の Source 契約を実装し、外部情報の取得・操作と、取得済み状態の標準 GPUI 描画契約を担います。UI crate には依存しません。
 - `bkss-ui` の公開範囲は Shell、Effects、Animation です。Surface 宣言と登録、Glass の公開 UI API、Transition の定義と sample の描画反映を担います。
+- `bkss-control` は設定出力・登録と、アプリケーション向け Command IPC の送信・共通通信仕様を担います。標準ライブラリだけに依存し、Surface 宣言・UI・runtime の lifetime を所有しません。Command IPC の受信を Source として利用する実装は `bkss-integration` が所有します。
 - `shell` は SDK を利用する Hyprland 向けデスクトップアプリケーションです。固有の UI・設定・GPU Source を所有し、SDK crate からは依存しません。
-- `bkss-ui → bkss-core`、`bkss-integration → bkss-core` の依存方向を守り、core から上位層への依存や循環依存を作りません。
+- 本番依存は `bkss-ui → bkss-core`、`bkss-integration → bkss-core, bkss-control` の方向を守り、core から上位層への依存や循環依存を作りません。
 - 外部 IPC や特定 integration を core に持ち込まず、外部 backend の取得・操作や compositor 通信を UI に実装しません。backend の詳細はそれを所有する層の境界内に置きます。
 - `Shell::run` が所有するプロセスの終了に限り、Linux の非公開 lifecycle IPC を core に置けます。汎用コマンドや `Shell::attach` には使いません。
 - crate 固有のモジュール構成や実装上の注意は、その crate 内の `AGENTS.md` に記載してください。workspace 全体の設計方針は本書に集約します。

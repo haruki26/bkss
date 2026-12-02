@@ -584,6 +584,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bkss-control"
+version = "0.1.0"
+
+[[package]]
 name = "bkss-core"
 version = "0.1.0"
 dependencies = [
@@ -598,6 +602,7 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "async-io",
+ "bkss-control",
  "bkss-core",
  "chrono",
  "futures-lite",
@@ -614,6 +619,7 @@ dependencies = [
 name = "bkss-ui"
 version = "0.1.0"
 dependencies = [
+ "bkss-control",
  "bkss-core",
  "bkss-integration",
  "gpui",
@@ -4962,6 +4968,7 @@ name = "shell"
 version = "0.1.0"
 dependencies = [
  "async-io",
+ "bkss-control",
  "bkss-core",
  "bkss-integration",
  "bkss-ui",

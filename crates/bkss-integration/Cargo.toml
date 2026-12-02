@@ -8,6 +8,7 @@ license.workspace = true
 async-channel = { workspace = true }
 async-io = "2.6.0"
 bkss-core = { workspace = true }
+bkss-control = { workspace = true }
 futures-lite = "2.6.1"
 gpui = { workspace = true, features = ["wayland"] }
 chrono = "0.4.45"

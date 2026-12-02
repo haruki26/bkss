@@ -23,7 +23,7 @@ pub use bluetooth::{
     ConfirmationAnswer, PasskeyAnswer, PinCodeAnswer,
 };
 pub use clock::{Clock, ClockPrecision, ClockState};
-pub use command_ipc::{CommandIpc, CommandIpcClient, CommandIpcRequest, CommandIpcState};
+pub use command_ipc::{CommandIpc, CommandIpcRequest, CommandIpcState};
 pub use hyprland::{
     ActiveWindow, ActiveWorkspace, Hyprland, HyprlandClient, HyprlandError, HyprlandState,
     SpecialWorkspace, Workspace, WorkspaceSwitch,

@@ -10,6 +10,8 @@ Overlay の keyboard 契約は single Wayland seat に限定し、OS/compositor 
 
 `bkss-core` は Glass、runtime、reactive/resource、低レベルの surface と lifecycle 機構を提供する。`bkss-ui` は core に依存する宣言的な desktop shell SDK とし、公開範囲は Shell、Effects、Animation に限定する。Container、Row、Column、Modal、Tooltip 等の汎用 layout／widget／UI preset は提供しない。core から ui への依存や循環依存は作らない。外部 integration は core の Source 契約に接続する別 package とし、core は特定 integration や Hyprland IPC に依存しない。GPUI の layout・style・描画・子要素合成をそのまま利用する。
 
+`bkss-control` は UI や runtime から独立し、生成済み設定の出力・登録と、アプリケーション向け Command IPC の送信・共通通信仕様を提供する。Surface 宣言から設定テキストへの変換は `bkss-ui`、受信を runtime の Source に接続する処理は `bkss-integration` が担う。
+
 ## runtime 契約
 
 - runtime が update、subscription、redraw、animation の実行・スケジューリング、surface の cleanup を所有する。公開 Transition 定義 API は ui に置き、ui の Surface wrapper が opacity・logical translation X/Y の実行記述を core runtime に渡し、計算済みの sample を描画へ適用する。

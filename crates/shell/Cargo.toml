@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 async-io = "2.6.0"
 bkss-core = { workspace = true }
+bkss-control = { workspace = true }
 bkss-integration = { workspace = true }
 bkss-ui = { path = "../bkss-ui" }
 chrono = "0.4.45"

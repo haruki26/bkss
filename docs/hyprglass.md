@@ -48,10 +48,11 @@ assert!(!lua.contains("my-status"));
 
 ### SDK 利用シェルに出力コマンドを追加する
 
-アプリの起動処理より前に `export_hyprland_command` に引数と生成関数を渡すと、独自に引数解析やファイル書き込みをせずに `export-hyprland --output /absolute/path.lua` を提供できる。生成関数はこのコマンドの引数が有効なときだけ呼ばれる。
+アプリの起動処理より前に `bkss_control::export_hyprland_command` に引数と生成関数を渡すと、独自に引数解析やファイル書き込みをせずに `export-hyprland --output /absolute/path.lua` を提供できる。生成関数はこのコマンドの引数が有効なときだけ呼ばれる。
 
 ```rust
-use bkss_ui::{Overlay, shell::{export_hyprland_command, hyprland_config}};
+use bkss_control::export_hyprland_command;
+use bkss_ui::{Overlay, shell::hyprland_config};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -78,7 +79,7 @@ my-shell export-hyprland \
 ```
 
 - 同じ絶対パスを引用符付きの文字列で渡す、最上位の独立した `dofile("…")` があれば追記しない。同じパスの呼び出しが条件分岐や式の中にあり、登録済みと判定できない場合は編集せずにエラーを返す。コメント、計算で得たパス、別ファイルの設定は調べない。
-- 変更前の設定は、元のパスに `.bkss.bak` を付けたファイルへ保存する。このコマンドは出力とバックアップを上書きしない。読み込み先がシンボリックリンクなら、変更したい実体を明示する。固定パスの出力を更新する必要があるアプリは、アプリ固有の絶対パスを決めて `bkss_ui::shell::install_hyprland_config` を呼べる。
+- 変更前の設定は、元のパスに `.bkss.bak` を付けたファイルへ保存する。このコマンドは出力とバックアップを上書きしない。読み込み先がシンボリックリンクなら、変更したい実体を明示する。固定パスの出力を更新する必要があるアプリは、アプリ固有の絶対パスを決めて `bkss_control::install_hyprland_config` を呼べる。
 - テキストの Lua 設定と、使用する Hyprland の Lua と互換性のある `luac` が必要。`luac -p` は Lua を実行せず構文だけを検査する。末尾の `return` などで追記できない場合は、フラグなしで生成して、プラグインのロード後かつ `return` の前に手動で追加する。
 - 実行中は対象設定を別のエディターから変更しない。書き込みの途中でエラーになった場合は、設定・出力・バックアップを確認してから再実行する。再生成して既存の読み込みを切り替える場合は、通常の export で別ファイルを生成し、古い `dofile` の参照を置き換える。
 - BKSS は reload を呼ばないが、設定を監視中の Hyprland は変更を自動で拾うことがある。適用前に内容を確認したい場合は、通常の export を使うか、監視されていない設定のコピーを指定する。

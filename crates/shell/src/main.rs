@@ -51,7 +51,7 @@ fn export_hyprland(args: &[OsString]) -> Result<(), Box<dyn Error>> {
                 .map(PathBuf::from)
                 .filter(|home| home.is_absolute())
                 .ok_or("export-hyprland requires an absolute, non-empty HOME")?;
-            bkss_ui::shell::install_hyprland_config(
+            bkss_control::install_hyprland_config(
                 &home.join(".local/share/bkss/bkss-config.lua"),
                 &home.join(".config/hypr/hyprland.lua"),
                 ui::hyprland_config,
@@ -60,7 +60,7 @@ fn export_hyprland(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         [command, flag, _]
             if command == OsStr::new("export-hyprland") && flag == OsStr::new("--output") =>
         {
-            bkss_ui::shell::export_hyprland_command(args, ui::hyprland_config)?;
+            bkss_control::export_hyprland_command(args, ui::hyprland_config)?;
         }
         _ => return Err(USAGE.into()),
     }

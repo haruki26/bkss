@@ -1,5 +1,6 @@
+use bkss_control::command_ipc::CommandIpcClient;
 use bkss_core::{Reactive, ResourceScope, SourceState};
-use bkss_integration::{CommandIpc, CommandIpcClient};
+use bkss_integration::CommandIpc;
 use gpui::TestAppContext;
 use std::{
     error::Error,
