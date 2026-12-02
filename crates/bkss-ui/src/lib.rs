@@ -7,6 +7,6 @@ pub mod shell;
 pub use animation::{AnimationError, SpringPreset, Transition};
 pub use bkss_core::DisplaySelection;
 pub use shell::{
-    Anchor, Bar, BarAlignment, KeyboardInteractivity, Layer, Output, Overlay, Placement,
-    ShellSurface, SurfaceConfigError, SurfaceHandle, Thickness,
+    Anchor, Bar, BarAlignment, HyprlandConfigError, KeyboardInteractivity, Layer, Output, Overlay,
+    Placement, ShellSurface, SurfaceConfigError, SurfaceHandle, Thickness, hyprland_config,
 };

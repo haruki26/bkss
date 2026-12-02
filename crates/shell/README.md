@@ -56,49 +56,29 @@ Hyprland の自動起動には、この checkout の `target/release/bkss` の�
 
 ## Glass とレイヤーブラーの設定
 
-Glass の背景効果には、互換性のある Hyprglass の導入と Hyprland 設定が必要。[導入手順](../../docs/hyprglass.md)に従ってプラグインをロードした後、Hyprland の Lua 設定に次を追加する。library の example 用設定とは対象 namespace が異なる。
+Glass の背景効果には互換性のある Hyprglass が必要。[導入手順](../../docs/hyprglass.md)に従い、Hyprland の Lua 設定でプラグインを先にロードする。SDK の実行例と、このシェルの対象 namespace は異なる。
 
-```lua
-local hg = assert(hl.plugin.hyprglass, "Hyprglass plugin failed to load")
-hg.config({
-    enabled = false,
-    layers = { enabled = false },
-    subsurfaces = { enabled = false },
-})
-for _, namespace in ipairs({
-    "bkss-top",
-    "bkss-bottom",
-    "bkss-banners",
-    "bkss-calendar",
-    "bkss-power",
-    "bkss-tray",
-}) do
-    hg.layer(namespace, {
-        preset = "pomme",
-        mask_mode = "contour",
-        mask_threshold = 0.1,
-        live_resample = true,
-    })
-end
-hg.layer("bkss-notifications", { exclude = true })
-hg.layer("bkss-control-center", { exclude = true })
-hg.config({ layers = { enabled = true } })
+引数なしで実行すると、`~/.local/share/bkss/bkss-config.lua` を生成する。既存の通常ファイルなら完成した Lua で置き換える。`~/.config/hypr/hyprland.lua` に同じ `dofile` がなければ、末尾に追加する。
+
+```sh
+bkss export-hyprland
 ```
 
-通常の window と subsurface は対象にしない。通知センターとコントロールパネルの背景には Hyprglass ではなく Hyprland 標準のブラーを使う。両方の namespace を Hyprglass のプリセット一覧に含めず、上記の除外ルールを入れる。
+上部・下部バー、通知バナー、カレンダー、天気、電源メニュー、トレイの Glass 設定と、通知センター・コントロールパネルの Hyprland 標準ブラー設定を一度に出力する。初回も、まだ表示していないパネルが含まれる。同梱シェルの全レイヤーには `no_anim = true` を個別に指定し、Hyprland 側のレイヤーアニメーションだけを無効にする。BKSS の開閉 Transition や他アプリのレイヤーには影響しない。
 
-Hyprland の `decoration.blur.enabled` を有効にし、次のレイヤールールを追加してから `hyprctl reload` を実行する。`ignore_alpha = 0.0` で背景が描かれた範囲だけをぼかし、`no_anim = true` で Hyprland 側のレイヤーアニメーションを無効にする。通知センターとコントロールパネルは、右から現れて右へ閉じる。BKSS は設定の変更や reload を自動では行わない。
+既存の `hyprland.lua` と、使用する Hyprland の Lua と互換性のある `luac` が必要。`hyprland.lua` を変更する前に `hyprland.lua.bkss.bak` を作り、既存のバックアップは上書きしない。設定ファイル自体や出力ファイル自体がシンボリックリンクの場合は拒否する。BKSS はプラグインのロードや reload を行わないが、Hyprland がファイルの更新を検知して再読込する場合がある。
 
-```lua
-for _, namespace in ipairs({ "bkss-notifications", "bkss-control-center" }) do
-    hl.layer_rule({
-        match = { namespace = namespace },
-        blur = true,
-        ignore_alpha = 0.0,
-        no_anim = true,
-    })
-end
+設定に触れず、出力だけを別ファイルで確認する場合は未使用の絶対パスを指定する。この形式では既存ファイルを上書きしない。
+
+```sh
+bkss export-hyprland --output /absolute/path/bkss-preview.lua
 ```
+
+更新は引数なしで再実行する。登録済みなら生成物だけを更新し、`hyprland.lua` とバックアップは変更しない。以前の手動設定から移行する場合は、重複する `dofile`・Glass 登録・ブラー規則や wildcard を点検する。取り消すには `dofile` を外すか、変更前のバックアップを確認して戻す。その後に reload して反映を確認する。
+
+実行中は設定と生成物を別のプロセスから書き換えない。バックアップの対象は `hyprland.lua` だけなので、生成物も元に戻せるようにしたい場合は、再実行前に別途コピーしておく。書き込み段階で失敗した場合は、再試行前に設定・生成物・バックアップの状態を確認する。
+
+通知センターとコントロールパネルは Hyprglass の対象に含めず、標準ブラーを使う。これらのレイヤールールには `blur = true` と `ignore_alpha = 0.0` も指定する。生成物は Hyprland 全体の `decoration.blur.enabled` を変更しないため、これを無効にしている環境では標準ブラーは表示されない。
 
 BKSS の example にある `bkss-bottom-bar` は example 専用の名前であり、このシェルの名前とは異なる。通常の半透明描画だけでは、背景のぼかし・屈折が成立したことにはならない。反映後は `hyprctl configerrors`、`hyprctl plugin list`、`hyprctl -j hyprglass status` と実画面を確認する。
 
@@ -131,15 +111,6 @@ API キーはこの項目か環境変数 `OPENWEATHERMAP_API_KEY` に設定す�
 設定はリポジトリの外に置き、ファイルは所有者だけが読み書きできる権限にする。誤配置対策として workspace root と `crates/shell` 直下の `settings.json` は Git の除外対象としている。AGS の設定は読み込まない。認証情報をソースや追跡対象ファイルへ記入しない。
 
 位置情報は GeoClue を使用し、取得できない場合は `ipwho.is` に問い合わせる。天気と地点名は主に OpenWeatherMap から取得する。地点名に都道府県名が含まれない場合は、取得できた市名だけを表示する。
-
-天気パネルを BKSS の右方向のスライドだけで表示するには、次のルールで Hyprland 側のレイヤーアニメーションを無効にし、`hyprctl reload` を実行する。BKSS は設定を変更しない。
-
-```lua
-hl.layer_rule({
-    match = { namespace = "^bkss-weather$" },
-    no_anim = true,
-})
-```
 
 ## 確認
 

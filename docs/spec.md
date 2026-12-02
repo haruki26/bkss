@@ -157,7 +157,7 @@ transition / enter_transition / exit_transition
 
 ## Glass
 
-Glass は純粋な視覚プリミティブである。`GlassStyle` は以下の描画指定を持つ。
+`GlassDecoration` と `MountedGlassDecoration` は GPUI の視覚プリミティブであり、compositor の背景効果を指定しない。`GlassStyle` は以下の描画指定を持つ。
 
 - `radius`: 角丸半径（logical units）
 - `opacity`: 全体の不透明度（alpha multiplier）
@@ -193,11 +193,11 @@ hover / pressed / focus などの外観変化は、**ユーザーがその状態
 
 背景の取得、ぼかし、屈折、色収差、光沢は Hyprglass が compositor 側で担当する。GPUI は Glass の形状、薄い tint、明示的な装飾と子 content を描画する。`GlassStyle` の指定を Hyprglass の shader parameter に自動転送しない。
 
-Hyprglass の導入・ロード・設定・reload は利用者の環境管理の責務とする。library が `hyprctl` を呼び出したり設定ファイルを書き換えたりせず、利用可否の自動検出も行わない。Hyprglass が利用できない場合の背景効果は保証せず、他 compositor 向けの代替ガラス backend は設けない。通常の GPUI 描画だけが残ることを、液体ガラスへの代替表示として扱わない。
+Hyprglass の導入・ロード・reload は利用者の環境管理の責務とする。library は `hyprctl` を呼び出さず、利用可否の自動検出も行わない。読み込み登録を行う SDK API は既存 Lua のパスを受け取り、設定の場所を推測しない。同梱シェルは明示された出力コマンドの引数なし形式で、既定のパスに出力・登録する。Hyprglass が利用できない場合の背景効果は保証せず、他 compositor 向けの代替ガラス backend は設けない。通常の GPUI 描画だけが残ることを、液体ガラスへの代替表示として扱わない。
 
-標準設定の適用対象は namespace `bkss-bottom-bar` の Bar とする。core の layer 生成は `LayerSurfaceConfig.options.namespace` を使用し、Overlay の `bkss-overlay` と分離する。`SurfaceDescriptor` の namespace は `bkss-core-surface` とする。
+`Bar`、`Overlay`、`ShellSurface` の `.glass()` は native レイヤーの背景効果を宣言する。`shell::hyprland_config` はアプリの Surface 宣言を一括で受け取り、表示・マウントの有無によらず、実際の namespace と完全一致する登録を生成する。対象があればレイヤー機能の有効化も含む。バッチ内で同じ namespace に矛盾する指定があればエラーにする。`.no_native_animation()` は独立した指定で、BKSS の Transition は変えない。
 
-同一 surface 内の widget 間屈折は対象外とする。Overlay の backdrop と opacity animation は alpha による輪郭推定と干渉するため、標準設定例の対象に含めない。Overlay の入力・dismiss・animation は Surface の契約に従う。設定と適用上の制約は [Hyprglass 連携](hyprglass.md)を参照。
+同一 Surface 内の複数要素は一つの登録を共有し、個別の背景取得・屈折・強度指定は対象外とする。全面を暗くする Overlay backdrop とは組み合わせない。opacity animation、影、不透明な子要素は alpha による輪郭推定に影響する。設定と適用上の制約は [Hyprglass 連携](hyprglass.md)を参照。
 
 ## animation
 
@@ -249,7 +249,7 @@ UI は Smooth／Snappy／Bouncy の preset を提供し、core の spring solver
 | ID | 要件 | 受け入れ条件 |
 |---|---|---|
 | CF-01 | core/ui 境界 | core + ui の foundation が特定 integration なしで build/API 検証でき、ui が core に依存し core から ui へ依存しない |
-| CF-02 | Glass | GPUI が tint・明示装飾・子 content を描画し、設定済み Hyprglass が Bar の背後の画面へ背景効果を適用する。要素ごとの背景 sampling・個別 intensity は保証しない |
+| CF-02 | Glass | GPUI が tint・明示装飾・子 content を描画し、設定済み Hyprglass が `.glass()` 対象の Surface の背後へ背景効果を適用する。未表示の Surface も、宣言が入力にあれば同じ設定に含む。要素ごとの背景 sampling・個別 intensity は保証しない |
 | CF-03 | Bar | 起動時の複数 display に layer-shell Surface、型付き厚み、四辺の配置、予約、既定の非フォーカスを確認できる |
 | CF-04 | Overlay | display 別 open/close、独立 visibility/content/lifecycle、definition 時の keyboard mode 選択、実際に配達された Escape による Interactive instance close を確認できる |
 | CF-05 | lifecycle | exit 完了前に破棄せず、exit なしは即時 close、反復要求、現在値からの retarget、stale completion 防止をテストできる |

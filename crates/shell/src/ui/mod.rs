@@ -16,4 +16,4 @@ mod tray;
 mod weather;
 mod workspace_strip;
 
-pub use desktop::run;
+pub use desktop::{hyprland_config, run};

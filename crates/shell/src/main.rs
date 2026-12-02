@@ -8,15 +8,27 @@ mod ui;
 
 use std::{
     error::Error,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     io,
+    path::PathBuf,
     process::{Child, Command as ProcessCommand, Stdio},
 };
 
 use actions::toggle_powermenu;
 
+const USAGE: &str = "usage: bkss {run [--foreground]|quit|toggle powermenu|export-hyprland [--output /absolute/path/file.lua]}";
+
 fn main() -> Result<(), Box<dyn Error>> {
-    match parse_args(std::env::args_os().skip(1))? {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|arg| arg == OsStr::new("export-hyprland"))
+    {
+        export_hyprland(&args)?;
+        return Ok(());
+    }
+
+    match parse_args(args)? {
         Command::TogglePowermenu => {
             let socket = services::powermenu_socket(&services::runtime_dir()?);
             async_io::block_on(toggle_powermenu(socket))?;
@@ -31,7 +43,31 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+fn export_hyprland(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+    match args {
+        [command] if command == OsStr::new("export-hyprland") => {
+            let home = std::env::var_os("HOME")
+                .filter(|home| !home.is_empty())
+                .map(PathBuf::from)
+                .filter(|home| home.is_absolute())
+                .ok_or("export-hyprland requires an absolute, non-empty HOME")?;
+            bkss_ui::shell::install_hyprland_config(
+                &home.join(".local/share/bkss/bkss-config.lua"),
+                &home.join(".config/hypr/hyprland.lua"),
+                ui::hyprland_config,
+            )?;
+        }
+        [command, flag, _]
+            if command == OsStr::new("export-hyprland") && flag == OsStr::new("--output") =>
+        {
+            bkss_ui::shell::export_hyprland_command(args, ui::hyprland_config)?;
+        }
+        _ => return Err(USAGE.into()),
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum Command {
     Run,
     RunForeground,
@@ -54,7 +90,7 @@ fn parse_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Comm
         {
             Ok(Command::TogglePowermenu)
         }
-        _ => Err("usage: bkss {run [--foreground]|quit|toggle powermenu}"),
+        _ => Err(USAGE),
     }
 }
 
@@ -77,10 +113,7 @@ mod tests {
 
     #[test]
     fn parses_cli_before_services_are_initialized() {
-        assert_eq!(
-            parse_args(Vec::<std::ffi::OsString>::new()),
-            Err("usage: bkss {run [--foreground]|quit|toggle powermenu}")
-        );
+        assert_eq!(parse_args(Vec::<std::ffi::OsString>::new()), Err(USAGE));
         assert_eq!(parse_args(["run"].map(Into::into)), Ok(Command::Run));
         assert_eq!(
             parse_args(["run", "--foreground"].map(Into::into)),
@@ -91,21 +124,26 @@ mod tests {
             parse_args(["toggle", "powermenu"].map(Into::into)),
             Ok(Command::TogglePowermenu)
         );
-        assert_eq!(
-            parse_args(["unknown"].map(Into::into)),
-            Err("usage: bkss {run [--foreground]|quit|toggle powermenu}")
-        );
-        assert_eq!(
-            parse_args(["run", "extra"].map(Into::into)),
-            Err("usage: bkss {run [--foreground]|quit|toggle powermenu}")
-        );
-        assert_eq!(
-            parse_args(["quit", "extra"].map(Into::into)),
-            Err("usage: bkss {run [--foreground]|quit|toggle powermenu}")
-        );
+        assert_eq!(parse_args(["unknown"].map(Into::into)), Err(USAGE));
+        assert_eq!(parse_args(["run", "extra"].map(Into::into)), Err(USAGE));
+        assert_eq!(parse_args(["quit", "extra"].map(Into::into)), Err(USAGE));
         assert_eq!(
             parse_args(["toggle", "powermenu", "extra"].map(Into::into)),
-            Err("usage: bkss {run [--foreground]|quit|toggle powermenu}")
+            Err(USAGE)
+        );
+    }
+
+    #[test]
+    fn rejects_export_options_before_reading_home_or_initializing_services() {
+        assert!(
+            export_hyprland(
+                &["export-hyprland", "--include-in", "/tmp/hyprland.lua"].map(Into::into)
+            )
+            .is_err()
+        );
+        assert!(
+            export_hyprland(&["export-hyprland", "--output", "relative.lua"].map(Into::into))
+                .is_err()
         );
     }
 

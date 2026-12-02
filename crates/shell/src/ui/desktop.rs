@@ -55,6 +55,18 @@ impl Panel {
         Self::Tray,
         Self::ControlCenter,
     ];
+
+    const fn namespace(self) -> &'static str {
+        match self {
+            Self::Notifications => "bkss-notifications",
+            Self::Banners => "bkss-banners",
+            Self::Calendar => "bkss-calendar",
+            Self::Weather => "bkss-weather",
+            Self::Power => "bkss-power",
+            Self::Tray => "bkss-tray",
+            Self::ControlCenter => "bkss-control-center",
+        }
+    }
 }
 
 pub struct Desktop {
@@ -377,6 +389,34 @@ pub fn run() -> Result<(), ShellError> {
         });
         // Wayland display discovery can still be empty here; ready bars own panel registration.
         let top = desktop.clone();
+        top_bar_declaration()?.mount(
+            &runtime,
+            move |instance, weak, _, cx| {
+                let runtime = weak.upgrade().ok_or_else(stopped)?;
+                let display = instance.display_id();
+                top.ensure_panels(display, &runtime, cx)?;
+                TopBar::mount(top.clone(), display, &runtime, cx)
+            },
+            cx,
+        )?;
+        let bottom = desktop.clone();
+        bottom_bar_declaration()?.mount(
+            &runtime,
+            move |instance, weak, _, cx| {
+                let runtime = weak.upgrade().ok_or_else(stopped)?;
+                let display = instance.display_id();
+                bottom.ensure_panels(display, &runtime, cx)?;
+                let feed = bottom.feed(display, &runtime, cx)?;
+                BottomBar::mount(bottom.clone(), display, feed, &runtime, cx)
+            },
+            cx,
+        )?;
+        Ok(())
+    })
+}
+
+fn top_bar_declaration() -> Result<Bar, ShellError> {
+    Ok(
         Bar::new(Thickness::new(px(theme::BAR_HEIGHT)).map_err(ShellError::setup)?)
             .namespace("bkss-top")
             .edge(Anchor::TOP)
@@ -389,17 +429,13 @@ pub fn run() -> Result<(), ShellError> {
                 right: px(16.),
             })
             .outputs(DisplaySelection::AllConnected)
-            .mount(
-                &runtime,
-                move |instance, weak, _, cx| {
-                    let runtime = weak.upgrade().ok_or_else(stopped)?;
-                    let display = instance.display_id();
-                    top.ensure_panels(display, &runtime, cx)?;
-                    TopBar::mount(top.clone(), display, &runtime, cx)
-                },
-                cx,
-            )?;
-        let bottom = desktop.clone();
+            .glass()
+            .no_native_animation(),
+    )
+}
+
+fn bottom_bar_declaration() -> Result<Bar, ShellError> {
+    Ok(
         Bar::new(Thickness::new(px(theme::BAR_HEIGHT)).map_err(ShellError::setup)?)
             .namespace("bkss-bottom")
             .edge(Anchor::BOTTOM)
@@ -412,19 +448,27 @@ pub fn run() -> Result<(), ShellError> {
                 right: px(20.),
             })
             .outputs(DisplaySelection::AllConnected)
-            .mount(
-                &runtime,
-                move |instance, weak, _, cx| {
-                    let runtime = weak.upgrade().ok_or_else(stopped)?;
-                    let display = instance.display_id();
-                    bottom.ensure_panels(display, &runtime, cx)?;
-                    let feed = bottom.feed(display, &runtime, cx)?;
-                    BottomBar::mount(bottom.clone(), display, feed, &runtime, cx)
-                },
-                cx,
-            )?;
-        Ok(())
-    })
+            .glass()
+            .no_native_animation(),
+    )
+}
+
+pub fn hyprland_config() -> Result<String, Box<dyn std::error::Error>> {
+    let top = top_bar_declaration()?;
+    let bottom = bottom_bar_declaration()?;
+    let panels = Panel::ALL.map(panel_declaration);
+    let mut config = bkss_ui::shell::hyprland_config(
+        [top.as_ref(), bottom.as_ref()]
+            .into_iter()
+            .chain(panels.iter().map(AsRef::as_ref)),
+    )?;
+    for panel in [Panel::Notifications, Panel::ControlCenter] {
+        config.push_str(&format!(
+            "hl.layer_rule({{\n    match = {{ namespace = \"^{}$\" }},\n    blur = true,\n    ignore_alpha = 0.0,\n    no_anim = true,\n}})\n",
+            panel.namespace()
+        ));
+    }
+    Ok(config)
 }
 
 fn ready_power_outputs(
@@ -462,7 +506,6 @@ fn register_panel(
     cx: &mut App,
 ) -> Result<(), ShellError> {
     const BOTTOM_PANEL_RIGHT_MARGIN: f32 = 12.;
-
     let placement = match panel {
         Panel::Calendar | Panel::Weather => Placement::Anchor {
             edges: Anchor::BOTTOM | Anchor::RIGHT,
@@ -474,25 +517,9 @@ fn register_panel(
             offset: point(px(-12.), px(12.)),
         },
     };
-    let namespace = match panel {
-        Panel::Notifications => "bkss-notifications",
-        Panel::Banners => "bkss-banners",
-        Panel::Calendar => "bkss-calendar",
-        Panel::Weather => "bkss-weather",
-        Panel::Power => "bkss-power",
-        Panel::Tray => "bkss-tray",
-        Panel::ControlCenter => "bkss-control-center",
-    };
-    let declaration = Overlay::new()
-        .namespace(namespace)
+    let declaration = panel_declaration(panel)
         .output(display)
-        .placement(placement)
-        .content_limit(size(px(440.), px(theme::PANEL_MAX_HEIGHT)))
-        .keyboard_interactivity(if panel == Panel::Banners {
-            KeyboardInteractivity::None
-        } else {
-            KeyboardInteractivity::OnDemand
-        });
+        .placement(placement);
     let declaration = match panel {
         Panel::Notifications => {
             let display = cx.find_display(display).ok_or_else(|| {
@@ -646,11 +673,92 @@ fn control_center_motion(declaration: Overlay, reduce_motion: bool) -> Overlay {
         .exit_transition(Transition::slide_left().duration(Duration::from_millis(200)))
 }
 
+fn panel_declaration(panel: Panel) -> Overlay {
+    let declaration = Overlay::new()
+        .namespace(panel.namespace())
+        .content_limit(size(px(440.), px(theme::PANEL_MAX_HEIGHT)))
+        .keyboard_interactivity(if panel == Panel::Banners {
+            KeyboardInteractivity::None
+        } else {
+            KeyboardInteractivity::OnDemand
+        });
+    match panel {
+        Panel::Banners | Panel::Calendar | Panel::Weather | Panel::Power | Panel::Tray => {
+            declaration.glass().no_native_animation()
+        }
+        Panel::Notifications | Panel::ControlCenter => declaration,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Render, TestAppContext, VisualTestContext};
 
     use super::*;
+
+    #[test]
+    fn hyprland_export_covers_all_panels_with_only_selected_effects() {
+        let config = hyprland_config().unwrap();
+
+        assert_eq!(config.matches("hg.layer(").count(), 7);
+        assert_eq!(
+            config
+                .matches("hg.config({ layers = { enabled = true } })")
+                .count(),
+            1
+        );
+        let namespaces = [
+            "bkss-top",
+            "bkss-bottom",
+            "bkss-banners",
+            "bkss-calendar",
+            "bkss-weather",
+            "bkss-power",
+            "bkss-tray",
+            "bkss-notifications",
+            "bkss-control-center",
+        ];
+        for namespace in namespaces {
+            let selector = format!("namespace = \"^{namespace}$\"");
+            assert_eq!(config.matches(&selector).count(), 1, "selector {namespace}");
+            let rule = config
+                .split_once(&selector)
+                .and_then(|(_, rest)| rest.split_once("})\n").map(|(rule, _)| rule))
+                .expect("namespace selector belongs to a layer rule");
+            assert!(
+                rule.contains("no_anim = true"),
+                "missing native animation rule for {namespace}"
+            );
+        }
+        for namespace in [
+            "bkss-top",
+            "bkss-bottom",
+            "bkss-banners",
+            "bkss-calendar",
+            "bkss-weather",
+            "bkss-power",
+            "bkss-tray",
+        ] {
+            assert!(
+                config.contains(&format!("hg.layer(\"{namespace}\"")),
+                "missing {namespace}"
+            );
+        }
+
+        for panel in [Panel::Notifications, Panel::ControlCenter] {
+            let namespace = panel.namespace();
+            let rule = format!(
+                "hl.layer_rule({{\n    match = {{ namespace = \"^{namespace}$\" }},\n    blur = true,\n    ignore_alpha = 0.0,\n    no_anim = true,\n}})\n"
+            );
+            assert!(
+                config.contains(&rule),
+                "missing standard blur rule for {namespace}"
+            );
+            assert_eq!(config.matches(&rule).count(), 1);
+            assert!(!config.contains(&format!("hg.layer(\"{namespace}\"")));
+        }
+        assert_eq!(config.matches("hl.layer_rule({").count(), 9);
+    }
 
     #[test]
     fn control_center_enters_from_the_right_and_closes_to_the_right() {

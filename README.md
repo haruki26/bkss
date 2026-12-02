@@ -36,11 +36,11 @@ UI 内で作る値には、初期値がすぐ利用できる `State<T>` を使�
 
 別 thread からは `SourcePublisher::thread_bridge` が返す `ThreadPublisher` で `Send` な値・error payload を送り、UI thread 上で source の値・error へ変換します。source の値・error 自体に `Send` は必須ではありません。返された `ThreadPublisherGuard` は source の guard に保持し、その破棄で配送を停止します。送信成功は enqueue の成功であり、UI への配送完了保証ではありません。
 
-### 3. Glass を内容に適用する
+### 3. Surface に Glass を指定する
 
-`bkss_ui::effects::GlassDecoration::new()` は新しい GPUI element で、`Styled` と `ParentElement` により角丸・padding・子要素等を合成できます。style を適用しただけでは内容を focusable/clickable にしません。
+背景効果が必要な `Bar`、`Overlay`、`ShellSurface` には、専用の `.namespace("my-panel")` と `.glass()` を指定します。表示前にアプリの Surface 宣言一式を `bkss_ui::shell::hyprland_config` へ渡すと、閉じているパネルも含めて一つの Lua 設定を生成できます。`bkss_ui::shell::export_hyprland_command` を使えば、アプリに標準の設定出力コマンドを追加できます。設定の読み込みと Hyprglass のロードは別途必要です。
 
-独自の装飾や reactive な style が必要な場合は、view が `bkss_ui::effects::MountedGlassDecoration` を保持し、render ごとに `element(state, cx)` で新しい element を生成します。`GlassStyle` で radius、opacity、tint、任意の border/rim、inner highlight/shadow を指定できます。opacity は Glass 装飾に適用し、子 content の不透明度には適用しません。tint の alpha と opacity は乗算されます。
+装飾だけなら `bkss_ui::effects::GlassDecoration::new()` を使い、GPUI の `Styled` と `ParentElement` で padding や子要素を合成できます。独自の装飾や reactive な style が必要なら、view が `bkss_ui::effects::MountedGlassDecoration` を保持し、render ごとに `element(state, cx)` で新しい element を生成します。`GlassStyle` で radius、opacity、tint、任意の border/rim、inner highlight/shadow を指定できます。tint の alpha と opacity は乗算されますが、子 content の不透明度は変えません。装飾だけでは背景効果も focus／click の挙動も追加しません。
 
 GPUI の container style と Glass 装飾の設定は別です。装飾自体の半径は `GlassStyle.radius` で指定し、container の角丸だけで装飾半径が置き換わるわけではありません。
 
@@ -48,7 +48,7 @@ hover / pressed / focus の見た目は、状態別 style を明示した場合�
 
 背景の取得・ぼかし・屈折・光沢は **Hyprglass** が、薄い tint と子 content は GPUI が描画します。標準 tint の alpha は 0.15 です。明示的な border/rim/inner effect は通常の GPUI 装飾として利用できますが、Hyprglass の光沢と重ねる場合は二重の縁に注意してください。
 
-Hyprglass の導入・ロードと compositor 設定は別途必要です。[設定手順と対象範囲](docs/hyprglass.md)を参照してください。標準の設定例は `bkss-bottom-bar` だけを対象とし、Overlay は含みません。同一 surface 内の widget 間屈折と、他 compositor 向けの代替 backend は提供しません。library は Hyprglass の自動ロード・状態検出・設定変更を行いません。
+[設定手順と適用範囲](docs/hyprglass.md)を参照してください。同一 Surface 内の widget ごとの背景取得や屈折、他 compositor 向けの代替 backend は提供しません。
 
 ### 4. ShellSurface・Bar・Overlay を配置する
 
@@ -56,9 +56,9 @@ Surface 宣言の `mount(&runtime, factory, cx)` で登録します。宣言の�
 
 **Bar** は上下左右の画面端に配置し、登録時に対象 display への表示を開始します。`Bar::new(Thickness::new(px(48.))?)` の厚みは確定 logical px 専用型です。auto／割合指定を受け付けず、不正な数値も Surface 生成前に拒否します。`.edge(Anchor::TOP)`、margin、full length／floating、alignment 等を指定できます。
 
-Bar の予約量は厚み＋予約辺の margin で、shadow は含みません。`.exclusive_zone(...)` で上書きでき、予約は Enter 前から Exit 完了まで維持します。Hyprglass の対象指定に使う namespace は `bkss-bottom-bar` です。
+Bar の予約量は厚み＋予約辺の margin で、shadow は含みません。`.exclusive_zone(...)` で上書きでき、予約は Enter 前から Exit 完了まで維持します。既定の namespace は `bkss-bottom-bar` ですが、設定生成では `.namespace(...)` で上書きした場合も実際の宣言値を使います。
 
-**Overlay** は既定では登録時に非表示です。返された `SurfaceHandle` の `show(display, cx)`／`hide(display, cx)` で開閉します。既定は Layer::Overlay、予約0、透明背景、keyboard None、Transition なし。Glass は自動挿入しません。同じ宣言でも content、表示状態、lifecycle は display ごとに独立します。
+**Overlay** は既定では登録時に非表示です。返された `SurfaceHandle` の `show(display, cx)`／`hide(display, cx)` で開閉します。既定は Layer::Overlay、予約0、透明背景、keyboard None、Transition なし。`.glass()` は GPUI 装飾を挿入しません。同じ宣言でも content、表示状態、lifecycle は display ごとに独立します。
 
 **ShellSurface** は native anchor・size・Layer 等を明示する基礎宣言です。Surface 設定は登録時に固定されます。どの宣言でも GPUI の style API は内部 content に適用され、`.h()`／`.w()` は native Surface の厚み・予約を変更しません。
 

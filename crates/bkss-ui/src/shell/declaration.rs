@@ -28,6 +28,8 @@ pub struct ShellSurface {
     pub(super) geometry: Geometry,
     pub(super) transitions: SurfaceTransitions,
     pub(super) backdrop: bool,
+    pub(super) glass: bool,
+    pub(super) no_native_animation: bool,
     options: LayerShellOptions,
     native_size: Size<Pixels>,
     outputs: DisplaySelection,
@@ -47,6 +49,8 @@ impl Default for ShellSurface {
             },
             transitions: SurfaceTransitions::default(),
             backdrop: false,
+            glass: false,
+            no_native_animation: false,
             options: LayerShellOptions {
                 namespace: "bkss-surface".into(),
                 layer: Layer::Top,
@@ -67,6 +71,10 @@ impl Default for ShellSurface {
 }
 
 impl ShellSurface {
+    pub(super) fn namespace_value(&self) -> &str {
+        &self.options.namespace
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -367,6 +375,14 @@ macro_rules! shared_builders {
                 self.$field.visible = visible;
                 self
             }
+            pub fn glass(mut self) -> Self {
+                self.$field.glass = true;
+                self
+            }
+            pub fn no_native_animation(mut self) -> Self {
+                self.$field.no_native_animation = true;
+                self
+            }
             pub fn transition(mut self, transition: Transition) -> Self {
                 self.$field.transitions.set_transition(transition);
                 self
@@ -407,6 +423,14 @@ impl Styled for ShellSurface {
 }
 
 impl ShellSurface {
+    pub fn glass(mut self) -> Self {
+        self.glass = true;
+        self
+    }
+    pub fn no_native_animation(mut self) -> Self {
+        self.no_native_animation = true;
+        self
+    }
     pub fn layer(mut self, layer: Layer) -> Self {
         self.options.layer = layer;
         self
