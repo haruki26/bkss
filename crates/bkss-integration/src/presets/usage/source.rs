@@ -5,9 +5,8 @@ use std::{io, time::Duration};
 use sysinfo::System;
 
 use super::{
-    cpu, memory,
+    sampling::{sample_cpu, sample_memory, sample_storage},
     state::{Usage, UsageKind},
-    storage,
 };
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
@@ -73,9 +72,9 @@ async fn run(
             publish_samples(
                 || {
                     Ok(if kind == UsageKind::Cpu {
-                        cpu::sample(&mut system)
+                        sample_cpu(&mut system)
                     } else {
-                        memory::sample(&mut system)
+                        sample_memory(&mut system)
                     })
                 },
                 publisher,
@@ -83,7 +82,7 @@ async fn run(
             )
             .await
         }
-        UsageKind::Storage => publish_samples(storage::sample, publisher, cancellation).await,
+        UsageKind::Storage => publish_samples(sample_storage, publisher, cancellation).await,
     }
 }
 

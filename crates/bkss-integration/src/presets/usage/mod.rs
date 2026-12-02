@@ -1,8 +1,6 @@
-mod cpu;
-mod memory;
+mod sampling;
 mod source;
 mod state;
-mod storage;
 mod view;
 
 pub use source::UsageSource;
