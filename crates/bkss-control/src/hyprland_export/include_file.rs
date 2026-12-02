@@ -1,9 +1,101 @@
-use super::{StagedFile, lua, output_error};
+use super::{command::output_error, lua};
+use std::error::Error;
 use std::{
-    error::Error,
-    fs, io,
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
+
+static SCRATCH_ID: AtomicU64 = AtomicU64::new(0);
+
+struct StagedFile {
+    path: PathBuf,
+    file: Option<File>,
+    cleanup: bool,
+}
+
+impl StagedFile {
+    fn stage(
+        destination: &Path,
+        contents: &[u8],
+        mode: Option<u32>,
+        avoid: &[&Path],
+    ) -> io::Result<Self> {
+        let parent = destination
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let parent = fs::canonicalize(parent)?;
+        for _ in 0..100 {
+            let id = SCRATCH_ID.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!(".bkss-{}-{id}.tmp", std::process::id()));
+            if path == destination || avoid.contains(&path.as_path()) {
+                continue;
+            }
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = match options.open(&path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            };
+            if let Err(error) = file.write_all(contents) {
+                drop(file);
+                let _ = fs::remove_file(&path);
+                return Err(error);
+            }
+            #[cfg(unix)]
+            if let Some(mode) = mode {
+                use std::os::unix::fs::PermissionsExt;
+                if let Err(error) = file.set_permissions(fs::Permissions::from_mode(mode)) {
+                    drop(file);
+                    let _ = fs::remove_file(&path);
+                    return Err(error);
+                }
+            }
+            return Ok(Self {
+                path,
+                file: Some(file),
+                cleanup: true,
+            });
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "unable to allocate private scratch file",
+        ))
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        if let Some(file) = self.file.take() {
+            file.sync_all()?;
+            drop(file);
+        }
+        Ok(())
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn disarm(&mut self) {
+        self.cleanup = false;
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        self.file.take();
+        if self.cleanup {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Mode {
